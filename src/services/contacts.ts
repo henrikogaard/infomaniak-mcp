@@ -1,5 +1,6 @@
 import { DAVClient, type DAVVCard } from "tsdav";
 import type { Config } from "../config.js";
+import { assertDavCollectionUrl, resolveDavObjectUrl } from "../dav-url.js";
 
 type AddressBook = Awaited<ReturnType<DAVClient["fetchAddressBooks"]>>[number];
 
@@ -172,18 +173,8 @@ export class ContactsService {
 
   async getContact(contactUrl: string): Promise<Contact> {
     const client = await this.getClient();
-    const addressBooks = await this.getAddressBooks();
-
-    for (const ab of addressBooks) {
-      const vcards = await client.fetchVCards({
-        addressBook: ab,
-        objectUrls: [contactUrl],
-      });
-      if (vcards.length > 0) {
-        return parseVCard(vcards[0]);
-      }
-    }
-    throw new Error(`Contact not found: ${contactUrl}`);
+    const match = await this.findContactObject(client, contactUrl);
+    return parseVCard(match.vcard);
   }
 
   async createContact(
@@ -206,6 +197,7 @@ export class ContactsService {
       : addressBooks[0];
 
     if (!targetBook) throw new Error("No address book found");
+    assertDavCollectionUrl(targetBook.url, this.config.cardDavUrl, "Address book URL");
 
     const uid = crypto.randomUUID();
 
@@ -265,78 +257,94 @@ export class ContactsService {
     }
   ): Promise<void> {
     const client = await this.getClient();
-    const addressBooks = await this.getAddressBooks();
-
-    for (const ab of addressBooks) {
-      const vcards = await client.fetchVCards({
-        addressBook: ab,
-        objectUrls: [contactUrl],
-      });
-      if (vcards.length > 0) {
-        let data = vcards[0].data as string;
-        if (params.displayName) {
-          data = replaceOrInsertVCardProperty(data, "FN", `FN:${escapeVCardText(params.displayName)}`);
-        }
-        const emails = normalizeOptionalMultiValue(params.emails, params.email);
-        if (emails) {
-          data = replaceAllVCardProperties(
-            data,
-            "EMAIL",
-            emails.map((email) => `EMAIL;TYPE=INTERNET:${escapeVCardText(email)}`)
-          );
-        }
-        const phones = normalizeOptionalMultiValue(params.phones, params.phone);
-        if (phones) {
-          data = replaceAllVCardProperties(
-            data,
-            "TEL",
-            phones.map((phone) => `TEL;TYPE=CELL:${escapeVCardText(phone)}`)
-          );
-        }
-        if (params.organization) {
-          data = replaceOrInsertVCardProperty(data, "ORG", `ORG:${escapeVCardText(params.organization)}`);
-        }
-
-        // Build the vCard object for update, only include etag if present
-        const vCardObj: { data: string; url: string; etag?: string } = {
-          data,
-          url: contactUrl,
-        };
-        if (vcards[0].etag) {
-          vCardObj.etag = vcards[0].etag;
-        }
-
-        await client.updateVCard({
-          vCard: vCardObj as DAVVCard,
-        });
-        this.invalidateContactCaches();
-        return;
-      }
+    const match = await this.findContactObject(client, contactUrl);
+    let data = match.vcard.data as string;
+    if (params.displayName) {
+      data = replaceOrInsertVCardProperty(data, "FN", `FN:${escapeVCardText(params.displayName)}`);
     }
-    throw new Error(`Contact not found: ${contactUrl}`);
+    const emails = normalizeOptionalMultiValue(params.emails, params.email);
+    if (emails) {
+      data = replaceAllVCardProperties(
+        data,
+        "EMAIL",
+        emails.map((email) => `EMAIL;TYPE=INTERNET:${escapeVCardText(email)}`)
+      );
+    }
+    const phones = normalizeOptionalMultiValue(params.phones, params.phone);
+    if (phones) {
+      data = replaceAllVCardProperties(
+        data,
+        "TEL",
+        phones.map((phone) => `TEL;TYPE=CELL:${escapeVCardText(phone)}`)
+      );
+    }
+    if (params.organization) {
+      data = replaceOrInsertVCardProperty(data, "ORG", `ORG:${escapeVCardText(params.organization)}`);
+    }
+
+    const vCardObj: { data: string; url: string; etag?: string } = {
+      data,
+      url: match.url,
+    };
+    if (match.vcard.etag) {
+      vCardObj.etag = match.vcard.etag;
+    }
+
+    await client.updateVCard({
+      vCard: vCardObj as DAVVCard,
+    });
+    this.invalidateContactCaches();
   }
 
   async deleteContact(contactUrl: string): Promise<void> {
     const client = await this.getClient();
+    const match = await this.findContactObject(client, contactUrl);
+    const vCardObj: { url: string; etag?: string } = { url: match.url };
+    if (match.vcard.etag) {
+      vCardObj.etag = match.vcard.etag;
+    }
+
+    await client.deleteVCard({
+      vCard: vCardObj as DAVVCard,
+    });
+    this.invalidateContactCaches();
+  }
+
+  private async findContactObject(
+    client: DAVClient,
+    contactUrl: string
+  ): Promise<{ vcard: DAVVCard; url: string }> {
     const addressBooks = await this.getAddressBooks();
+    let lastUrlError: Error | undefined;
+    let resolvedAny = false;
 
     for (const ab of addressBooks) {
+      let resolvedUrl: string;
+      try {
+        resolvedUrl = resolveDavObjectUrl(contactUrl, ab.url, this.config.cardDavUrl, "Contact URL");
+      } catch (error) {
+        lastUrlError = error instanceof Error ? error : new Error(String(error));
+        continue;
+      }
+      resolvedAny = true;
+
       const vcards = await client.fetchVCards({
         addressBook: ab,
-        objectUrls: [contactUrl],
+        objectUrls: [resolvedUrl],
       });
-      if (vcards.length > 0) {
-        const vCardObj: { url: string; etag?: string } = { url: contactUrl };
-        if (vcards[0].etag) {
-          vCardObj.etag = vcards[0].etag;
-        }
+      if (vcards.length === 0) continue;
 
-        await client.deleteVCard({
-          vCard: vCardObj as DAVVCard,
-        });
-        this.invalidateContactCaches();
-        return;
-      }
+      const writeUrl = resolveDavObjectUrl(
+        vcards[0].url || resolvedUrl,
+        ab.url,
+        this.config.cardDavUrl,
+        "Contact URL"
+      );
+      return { vcard: vcards[0], url: writeUrl };
+    }
+
+    if (!resolvedAny && lastUrlError) {
+      throw lastUrlError;
     }
     throw new Error(`Contact not found: ${contactUrl}`);
   }

@@ -43,7 +43,7 @@ test("ContactsService creates the DAV client lazily and caches address books", a
     },
     async fetchAddressBooks() {
       this.fetchAddressBooksCalls += 1;
-      return [{ url: "carddav://book", displayName: "Contacts" }];
+      return [{ url: "https://sync.example.test/addressbooks/contacts/", displayName: "Contacts" }];
     },
   };
 
@@ -59,10 +59,10 @@ test("ContactsService creates the DAV client lazily and caches address books", a
   assert.equal(clientFactoryCalls, 0);
 
   assert.deepEqual(await service.listAddressBooks(), [
-    { url: "carddav://book", displayName: "Contacts" },
+    { url: "https://sync.example.test/addressbooks/contacts/", displayName: "Contacts" },
   ]);
   assert.deepEqual(await service.listAddressBooks(), [
-    { url: "carddav://book", displayName: "Contacts" },
+    { url: "https://sync.example.test/addressbooks/contacts/", displayName: "Contacts" },
   ]);
 
   assert.equal(clientFactoryCalls, 1);
@@ -78,18 +78,18 @@ test("ContactsService caches contact summaries and supports query limits", async
   const client = {
     async login() {},
     async fetchAddressBooks() {
-      return [{ url: "carddav://book", displayName: "Contacts" }];
+      return [{ url: "https://sync.example.test/addressbooks/contacts/", displayName: "Contacts" }];
     },
     fetchVCardsCalls: 0,
     async fetchVCards() {
       this.fetchVCardsCalls += 1;
       return [
         {
-          url: "carddav://book/ada.vcf",
+          url: "https://sync.example.test/addressbooks/contacts/ada.vcf",
           data: "BEGIN:VCARD\r\nFN:Ada Lovelace\r\nEMAIL:ada@example.com\r\nORG:Math\r\nEND:VCARD",
         },
         {
-          url: "carddav://book/grace.vcf",
+          url: "https://sync.example.test/addressbooks/contacts/grace.vcf",
           data: "BEGIN:VCARD\r\nFN:Grace Hopper\r\nEMAIL:grace@example.com\r\nORG:Navy\r\nEND:VCARD",
         },
       ];
@@ -105,7 +105,7 @@ test("ContactsService caches contact summaries and supports query limits", async
   });
 
   assert.deepEqual(await service.queryContacts({ query: "ada", limit: 1 }), [{
-    url: "carddav://book/ada.vcf",
+    url: "https://sync.example.test/addressbooks/contacts/ada.vcf",
     displayName: "Ada Lovelace",
     email: ["ada@example.com"],
     phone: [],
@@ -134,10 +134,10 @@ test("ContactsService creates and updates contacts with multiple emails and phon
   const client = {
     async login() {},
     async fetchAddressBooks() {
-      return [{ url: "carddav://book/", displayName: "Contacts" }];
+      return [{ url: "https://sync.example.test/addressbooks/contacts/", displayName: "Contacts" }];
     },
     async fetchVCards() {
-      return [{ url: "carddav://book/ada.vcf", etag: "etag-1", data: storedVCard }];
+      return [{ url: "https://sync.example.test/addressbooks/contacts/ada.vcf", etag: "etag-1", data: storedVCard }];
     },
     async createVCard(args) {
       created.push(args);
@@ -162,13 +162,13 @@ test("ContactsService creates and updates contacts with multiple emails and phon
     phones: ["+411111111", "+412222222"],
     organization: "Navy",
   });
-  assert.match(url, /^carddav:\/\/book\/.+\.vcf$/);
+  assert.match(url, /^https:\/\/sync\.example\.test\/addressbooks\/contacts\/.+\.vcf$/);
   assert.match(created[0].vCardString, /EMAIL;TYPE=INTERNET:grace@example\.com/);
   assert.match(created[0].vCardString, /EMAIL;TYPE=INTERNET:g\.hopper@example\.org/);
   assert.match(created[0].vCardString, /TEL;TYPE=CELL:\+411111111/);
   assert.match(created[0].vCardString, /TEL;TYPE=CELL:\+412222222/);
 
-  await service.updateContact("carddav://book/ada.vcf", {
+  await service.updateContact("https://sync.example.test/addressbooks/contacts/ada.vcf", {
     emails: ["ada@example.com", "ada@analysis.example"],
     phones: ["+413333333", "+414444444"],
   });
@@ -192,7 +192,7 @@ test("CalDAVTasksService caches task calendar discovery between task listings", 
     },
     async fetchCalendars() {
       this.fetchCalendarsCalls += 1;
-      return [{ url: "caldav://tasks", displayName: "Tasks", components: ["VTODO"] }];
+      return [{ url: "https://sync.example.test/calendars/tasks/", displayName: "Tasks", components: ["VTODO"] }];
     },
     async fetchCalendarObjects() {
       this.fetchCalendarObjectsCalls += 1;
@@ -218,4 +218,101 @@ test("CalDAVTasksService caches task calendar discovery between task listings", 
   assert.equal(client.loginCalls, 1);
   assert.equal(client.fetchCalendarsCalls, 1);
   assert.equal(client.fetchCalendarObjectsCalls, 2);
+});
+
+test("ContactsService rejects write URLs that do not match the configured DAV origin", async () => {
+  const fetched = [];
+  const updated = [];
+  const deleted = [];
+  const client = {
+    async login() {},
+    async fetchAddressBooks() {
+      return [{ url: "https://sync.example.test/addressbooks/contacts/", displayName: "Contacts" }];
+    },
+    async fetchVCards(args) {
+      fetched.push(args);
+      return [{
+        url: "https://sync.example.test/addressbooks/contacts/ada.vcf",
+        etag: "etag-1",
+        data: "BEGIN:VCARD\r\nFN:Ada\r\nEND:VCARD",
+      }];
+    },
+    async updateVCard(args) {
+      updated.push(args);
+    },
+    async deleteVCard(args) {
+      deleted.push(args);
+    },
+  };
+
+  const service = new ContactsService(makeConfig(), {
+    cacheTtlMs: 60000,
+    now: () => 5000,
+    createClient() {
+      return client;
+    },
+  });
+
+  await assert.rejects(
+    () => service.updateContact("https://evil.example.test/addressbooks/contacts/ada.vcf", { displayName: "Ada" }),
+    /same origin/
+  );
+  await assert.rejects(
+    () => service.deleteContact("https://evil.example.test/addressbooks/contacts/ada.vcf"),
+    /same origin/
+  );
+  assert.equal(fetched.length, 0);
+  assert.equal(updated.length, 0);
+  assert.equal(deleted.length, 0);
+
+  await service.updateContact("ada.vcf", { displayName: "Ada Lovelace" });
+  assert.equal(fetched[0].objectUrls[0], "https://sync.example.test/addressbooks/contacts/ada.vcf");
+  assert.equal(updated[0].vCard.url, "https://sync.example.test/addressbooks/contacts/ada.vcf");
+});
+
+test("CalDAVTasksService rejects object URLs that leave the configured DAV origin", async () => {
+  const updated = [];
+  const deleted = [];
+  const taskIcs = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VTODO",
+    "UID:task-1",
+    "SUMMARY:Follow up",
+    "STATUS:NEEDS-ACTION",
+    "END:VTODO",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const client = {
+    async login() {},
+    async fetchCalendars() {
+      return [{ url: "https://sync.example.test/calendars/tasks/", displayName: "Tasks", components: ["VTODO"] }];
+    },
+    async fetchCalendarObjects() {
+      return [{
+        url: "https://evil.example.test/calendars/tasks/task-1.ics",
+        etag: "etag-1",
+        data: taskIcs,
+      }];
+    },
+    async updateCalendarObject(args) {
+      updated.push(args);
+    },
+    async deleteCalendarObject(args) {
+      deleted.push(args);
+    },
+  };
+
+  const service = new CalDAVTasksService(makeConfig(), {
+    cacheTtlMs: 60000,
+    now: () => 6000,
+    createClient() {
+      return client;
+    },
+  });
+
+  await assert.rejects(() => service.updateTask("task-1", { title: "Changed" }), /same origin/);
+  await assert.rejects(() => service.deleteTask("task-1"), /same origin/);
+  assert.equal(updated.length, 0);
+  assert.equal(deleted.length, 0);
 });

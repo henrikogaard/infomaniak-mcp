@@ -116,18 +116,25 @@ export function registerKDriveTools(server: McpServer, kdrive: KDriveService, op
     readOnlyTool,
     async ({ file_id, include_base64, max_inline_bytes }) => {
       const meta = await kdrive.getFileMetadata(file_id);
-      const size = meta.size ?? 0;
-      const sizeMb = size / 1024 / 1024;
-      if (size > MAX_DOWNLOAD_BYTES) {
+      const knownSize = typeof meta.size === "number" && Number.isFinite(meta.size) ? meta.size : undefined;
+      const maxInlineBytes = max_inline_bytes ?? DEFAULT_DOWNLOAD_INLINE_LIMIT;
+      if (knownSize !== undefined && knownSize > MAX_DOWNLOAD_BYTES) {
+        const sizeMb = knownSize / 1024 / 1024;
         return textResult(`File "${meta.name}" is ${sizeMb.toFixed(1)}MB — too large to download via MCP. Use kDrive web interface instead.`);
       }
-      const data = await kdrive.downloadFile(file_id);
-      const maxInlineBytes = max_inline_bytes ?? DEFAULT_DOWNLOAD_INLINE_LIMIT;
-      const shouldInline = include_base64 === true || size <= maxInlineBytes;
+      const canInline = knownSize !== undefined && knownSize <= maxInlineBytes;
+      if (include_base64 === true && !canInline) {
+        throw new Error(
+          knownSize === undefined
+            ? "File size is unknown; inline base64 is not allowed. Retry without include_base64 to save it as a temp file."
+            : `File is ${knownSize} bytes; max_inline_bytes is ${maxInlineBytes}. Retry without include_base64 to save it as a temp file.`
+        );
+      }
+      const data = await kdrive.downloadFile(file_id, { maxBytes: MAX_DOWNLOAD_BYTES });
+      const size = knownSize ?? Buffer.from(data, "base64").length;
+      const sizeMb = size / 1024 / 1024;
+      const shouldInline = include_base64 === true || canInline;
       if (shouldInline) {
-        if (size > maxInlineBytes) {
-          throw new Error(`File is ${size} bytes; max_inline_bytes is ${maxInlineBytes}. Retry without include_base64 to save it as a temp file.`);
-        }
         return structuredResult({
           id: file_id,
           name: meta.name,

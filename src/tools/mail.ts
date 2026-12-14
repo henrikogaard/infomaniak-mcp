@@ -438,7 +438,7 @@ export function registerMailTools(server: McpServer, mail: MailToolService, opti
       })).optional().describe("Optional attachments to include"),
       reply_to_message_id: z.string().optional().describe("Message-ID to reply to (for threading)"),
       references: z.array(z.string()).optional().describe("Message-ID references chain (for threading)"),
-      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND=1. Exact phrase: SEND MAIL TO <comma-separated recipients>"),
+      confirmation: z.string().optional().describe("Required unless STRICT_CONFIRM_EXTERNAL_SEND is disabled. Exact phrase: SEND MAIL TO <comma-separated recipients>"),
     },
     mutating,
     async ({ to, subject, text, html, cc, bcc, attachments, reply_to_message_id, references, confirmation }) => {

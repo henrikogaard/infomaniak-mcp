@@ -1,5 +1,8 @@
 import type { Config } from "../config.js";
-import { ThrottledHttpClient } from "./http-client.js";
+import { readHttpBodyWithLimit, ThrottledHttpClient } from "./http-client.js";
+
+const DEFAULT_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
 
 const BASE_URL = "https://api.infomaniak.com";
 
@@ -67,20 +70,31 @@ export class InfomaniakAPI {
     return this.request(path, { method: "DELETE" });
   }
 
-  async downloadRaw(path: string): Promise<Buffer> {
+  async downloadRaw(
+    path: string,
+    options: { maxBytes?: number; timeoutMs?: number } = {}
+  ): Promise<Buffer> {
     const url = `${BASE_URL}${path}`;
-    const res = await this.http.fetch(url, {
-      headers: {
-        Authorization: `Bearer ${this.config.infomaniakToken}`,
-      },
-    });
-    if (!res.ok) {
-      throw new Error(`Infomaniak download ${res.status}: ${await res.text()}`);
+    const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await this.http.fetch(url, {
+        headers: {
+          Authorization: `Bearer ${this.config.infomaniakToken}`,
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Infomaniak download ${res.status}: ${await res.text()}`);
+      }
+      return await readHttpBodyWithLimit(res, {
+        maxBytes: options.maxBytes ?? DEFAULT_DOWNLOAD_MAX_BYTES,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
     }
-    if (!res.arrayBuffer) {
-      throw new Error("Infomaniak download response did not expose binary content.");
-    }
-    return Buffer.from(await res.arrayBuffer());
   }
 
   async uploadRaw(path: string, body: Buffer, contentType: string): Promise<unknown> {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CalendarService } from "../services/calendar.js";
 import { textResult, jsonResult, withUntrustedContent } from "../tool-handler.js";
-import { arrayOutputSchema, destructiveTool, mutatingTool, objectOutputSchema, readOnlyTool, registerStructuredTool, requireConfirmation, textOutputSchema } from "./register.js";
+import { arrayOutputSchema, destructiveTool, mutatingTool, objectOutputSchema, readOnlyTool, registerStructuredTool, requireConfirmation, requireExternalConfirmationForRecipients, textOutputSchema, type ToolRegistrationOptions } from "./register.js";
 
 const calendarEventArrayOutputSchema = {
   data: z.array(z.object({
@@ -11,7 +11,7 @@ const calendarEventArrayOutputSchema = {
   }).passthrough()),
 };
 
-export function registerCalendarTools(server: McpServer, calendar: CalendarService) {
+export function registerCalendarTools(server: McpServer, calendar: CalendarService, options: ToolRegistrationOptions = {}) {
   registerStructuredTool(
     server,
     "calendar_list_calendars",
@@ -45,7 +45,7 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
   registerStructuredTool(
     server,
     "calendar_create_event",
-    "Create a new calendar event",
+    "Create a new calendar event. When attendees are present, invitations are sent and STRICT_CONFIRM_EXTERNAL_SEND requires exact confirmation: SEND CALENDAR INVITE TO <comma-separated attendees>.",
     {
       title: z.string().describe("Event title"),
       start: z.string().describe("Start date/time (ISO 8601)"),
@@ -56,9 +56,11 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
       full_day: z.boolean().optional().describe("Is this a full-day event?"),
       rrule: z.string().optional().describe("Optional iCalendar recurrence rule, e.g. FREQ=WEEKLY;BYDAY=MO,WE,FR or RRULE:FREQ=DAILY;COUNT=5"),
       reminder_minutes: z.array(z.number().int().min(0)).optional().describe("Optional reminder offsets in minutes before the event, e.g. [10, 60]"),
+      confirmation: z.string().optional().describe("Required when attendees are present and STRICT_CONFIRM_EXTERNAL_SEND is enabled. Exact phrase: SEND CALENDAR INVITE TO <comma-separated attendees>"),
     },
     mutatingTool,
-    async ({ title, start, end, description, calendar_id, attendees, full_day, rrule, reminder_minutes }) => {
+    async ({ title, start, end, description, calendar_id, attendees, full_day, rrule, reminder_minutes, confirmation }) => {
+      requireExternalConfirmationForRecipients(options, confirmation, attendees, "SEND CALENDAR INVITE TO");
       const event = await calendar.createEvent({
         title, start, end, description,
         calendarId: calendar_id,

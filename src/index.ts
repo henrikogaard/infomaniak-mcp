@@ -90,7 +90,7 @@ if (isServiceEnabled(toolFilter, "kdrive") && config.infomaniakToken && config.k
 let calendarService: CalendarService | undefined;
 if (isServiceEnabled(toolFilter, "calendar") && config.infomaniakToken) {
   calendarService = new CalendarService(config);
-  registerCalendarTools(toolServer, calendarService);
+  registerCalendarTools(toolServer, calendarService, { strictExternalSend: config.strictExternalSend });
   console.error("[infomaniak-mcp] Calendar tools enabled");
 }
 
@@ -108,7 +108,7 @@ if (isServiceEnabled(toolFilter, "chk") && config.infomaniakToken) {
 
 // ── kMeet ──
 if (isServiceEnabled(toolFilter, "kmeet") && config.infomaniakToken) {
-  registerKMeetTools(toolServer, new KMeetService(config));
+  registerKMeetTools(toolServer, new KMeetService(config), { strictExternalSend: config.strictExternalSend });
   console.error("[infomaniak-mcp] kMeet enabled");
 }
 
@@ -188,7 +188,7 @@ if (!config.infomaniakToken && !config.mailToken && !config.mailUser && !config.
     "[infomaniak-mcp] Warning: No credentials configured. Set INFOMANIAK_TOKEN or MAIL_TOKEN, MAIL_USER + MAIL_PASSWORD, DAV_USER + DAV_PASSWORD, and/or KCHAT_TOKEN + KCHAT_TEAM_NAME."
   );
   console.error(
-    "[infomaniak-mcp] Hint: Claude does not automatically inherit your shell exports. Put credentials in the MCP server env block or in a local .env file."
+    "[infomaniak-mcp] Hint: the MCP client does not automatically inherit your shell exports. Put credentials in the MCP server env block, or set INFOMANIAK_ENV_FILE to an explicit env file path."
   );
 }
 

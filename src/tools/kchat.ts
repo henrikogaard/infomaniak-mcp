@@ -30,7 +30,7 @@ export function registerKChatTools(server: McpServer, kchat: KChatService, optio
       channel_id: z.string().describe("kChat channel ID"),
       text: z.string().describe("Message text"),
       file_ids: z.array(z.string()).optional().describe("Optional uploaded kChat file IDs to attach"),
-      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND=1. Exact phrase: POST KCHAT MESSAGE TO <channel_id>"),
+      confirmation: z.string().optional().describe("Required unless STRICT_CONFIRM_EXTERNAL_SEND is disabled. Exact phrase: POST KCHAT MESSAGE TO <channel_id>"),
     },
     mutatingTool,
     async ({ channel_id, text, file_ids, confirmation }) => {
@@ -48,7 +48,7 @@ export function registerKChatTools(server: McpServer, kchat: KChatService, optio
       thread_id: z.string().describe("Parent post ID"),
       text: z.string().describe("Reply text"),
       file_ids: z.array(z.string()).optional().describe("Optional uploaded kChat file IDs to attach"),
-      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND=1. Exact phrase: REPLY KCHAT THREAD <thread_id>"),
+      confirmation: z.string().optional().describe("Required unless STRICT_CONFIRM_EXTERNAL_SEND is disabled. Exact phrase: REPLY KCHAT THREAD <thread_id>"),
     },
     mutatingTool,
     async ({ thread_id, text, file_ids, confirmation }) => {
@@ -112,7 +112,7 @@ export function registerKChatTools(server: McpServer, kchat: KChatService, optio
       filename: z.string().min(1).describe("Filename to display in kChat"),
       base64_content: z.string().describe("Base64-encoded file content"),
       content_type: z.string().optional().describe("Optional MIME type"),
-      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND=1. Exact phrase: UPLOAD KCHAT FILE TO <channel_id>"),
+      confirmation: z.string().optional().describe("Required unless STRICT_CONFIRM_EXTERNAL_SEND is disabled. Exact phrase: UPLOAD KCHAT FILE TO <channel_id>"),
     },
     mutatingTool,
     async ({ channel_id, filename, base64_content, content_type, confirmation }) => {
@@ -181,7 +181,7 @@ export function registerKChatTools(server: McpServer, kchat: KChatService, optio
     {
       username: z.string().describe("Recipient username"),
       text: z.string().describe("Message text"),
-      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND=1. Exact phrase: SEND KCHAT DM TO <username>"),
+      confirmation: z.string().optional().describe("Required unless STRICT_CONFIRM_EXTERNAL_SEND is disabled. Exact phrase: SEND KCHAT DM TO <username>"),
     },
     mutatingTool,
     async ({ username, text, confirmation }) => {

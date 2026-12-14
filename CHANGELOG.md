@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+### Changed
+- Safety: `STRICT_CONFIRM_EXTERNAL_SEND` now defaults to on. Set `STRICT_CONFIRM_EXTERNAL_SEND=0` or `INFOMANIAK_STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out
+- Config: the server no longer auto-loads `.env` from the working directory or package directory. Set `INFOMANIAK_ENV_FILE` to an explicit env file path if you want file-based config
+- Docs: install instructions now use `npm ci` from the lock file and a pinned package version
+- HTTP: transient retries now apply only to idempotent methods by default; POST and other non-idempotent methods retry only when the caller opts in
+- Calendar/kMeet: creating events or scheduled rooms with attendees uses the same external-send confirmation as `mail_send`
+
 ### Fixed
+- Contacts/Tasks: contact and task write URLs are resolved against the collection and must share the configured DAV server origin
+- Config: `CARDDAV_URL` and `CALDAV_URL` reject non-https URLs and URLs with embedded credentials
+- Mail: SMTP on non-465 ports now requires TLS and verifies certificates
+- kDrive: downloads with unknown size are not inlined; the size cap is enforced while reading the body, and the body read keeps a timeout
+- Chk: the expire-in-the-past delete fallback runs only when DELETE returns 404 or 405
 - Mail: message actions (move, delete, flag, mark as spam, bulk delete, spam cleanup) now send fully qualified `uid@folderId` IDs; the Mail API rejected bare UIDs with `message__uid_is_not_valid`
 - Mail: `mail_move`, `mail_delete`, and `mail_flag` now honour `mailbox_uuid` instead of always acting on the primary mailbox
 - Mail: when the Mail API fails for a request scoped to a mailbox other than `MAIL_USER`, no tool falls back to the single-account IMAP/SMTP backend anymore (previously reads, listings, drafts and folder changes could hit the wrong mailbox); the Mail API error is returned instead of a generic fallback message

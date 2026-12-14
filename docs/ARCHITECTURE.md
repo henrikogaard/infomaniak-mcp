@@ -11,7 +11,7 @@ flowchart TB
   user["User"]
   client["MCP client<br/>Claude Code, Claude Desktop, Codex, Cursor"]
   server["infomaniak-mcp<br/>Node.js, TypeScript, STDIO"]
-  config["Config loader<br/>environment variables and optional .env"]
+  config["Config loader<br/>environment variables and optional INFOMANIAK_ENV_FILE"]
   filter["Tool filter<br/>profiles, allowlists, read-only mode"]
   registry["Tool registry<br/>descriptions, schemas, annotations"]
   temp["Temp resources<br/>private files and infomaniak-temp:// URIs"]
@@ -45,7 +45,7 @@ sequenceDiagram
   participant Tools as "Tool modules"
 
   Client->>Server: start process
-  Server->>Config: read env and .env
+  Server->>Config: read env and optional INFOMANIAK_ENV_FILE
   Config-->>Server: tokens, credentials, filters, flags
   Server->>Registry: create filtered tool server
   Server->>Tools: register services that have credentials
@@ -189,7 +189,7 @@ Safety controls include:
 - MCP annotations for read-only, mutating, and destructive tools.
 - Exact confirmation phrases for destructive operations.
 - Preview-before-confirm flows for sender cleanup and spam cleanup.
-- Optional `STRICT_CONFIRM_EXTERNAL_SEND=1` for external send tools.
+- Strict external-send confirmation is on by default (`STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out) for mail send, calendar/kMeet invitations, kChat message tools, and experimental Swiss Transfer send.
 - Optional `INFOMANIAK_READONLY=1` to hide mutating tools from `tools/list`.
 - Optional audit logging with redaction of secrets, bodies, confirmations, tokens, URL fragments, and email local parts.
 - `_meta["infomaniak/untrustedContent"]` hints for mail, calendar, contact, and kChat user-controlled fields.

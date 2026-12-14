@@ -110,7 +110,7 @@ This server runs as a local STDIO MCP server. Your client, such as Claude Code, 
 | Step | What happens |
 |------|--------------|
 | 1 | The MCP client starts this server as a local subprocess with the configured environment variables. |
-| 2 | `src/index.ts` loads config from the MCP env block and optional local `.env` files. |
+| 2 | `src/index.ts` loads config from the MCP env block and, if `INFOMANIAK_ENV_FILE` is set, that env file. |
 | 3 | The server registers workflow prompts, temp-file resource templates, service tools, read-only workflow tools, and the always-on `infomaniak_help` tool based on credentials and feature flags. |
 | 4 | The client sends MCP `tools/list` and receives the live list of tools. |
 | 5 | The client may call `infomaniak_help` when the user asks what this MCP can do or how it can help. |
@@ -244,13 +244,13 @@ If an expected tool is missing, check the credential block used by your MCP clie
 If you just want to use the MCP server, install or run the published package:
 
 ```bash
-npx -y @henrikogard/infomaniak-mcp
+npx -y @henrikogard/infomaniak-mcp@1.1.0
 ```
 
 Or install it globally:
 
 ```bash
-npm install -g @henrikogard/infomaniak-mcp
+npm install -g @henrikogard/infomaniak-mcp@1.1.0
 mcp-server-infomaniak
 ```
 
@@ -259,11 +259,11 @@ mcp-server-infomaniak
 ```bash
 git clone https://github.com/henrikogaard/infomaniak-mcp.git
 cd infomaniak-mcp
-npm install
+npm ci
 npm run build
 ```
 
-If you run the server directly from this repo, it will also auto-load a project-level `.env` file.
+The server does not auto-load `.env` from the current working directory. To load an env file, set `INFOMANIAK_ENV_FILE` to an explicit path. Prefer putting credentials in the MCP client env block.
 
 ### 3. Get your credentials
 
@@ -974,8 +974,9 @@ Registered only when the backing service is also registered. These are read-only
 | `INFOMANIAK_TRACE` | Diagnostics | Optional. Set to `1` to log redacted per-tool and HTTP request timings to stderr. Does not write trace data to MCP stdout. |
 | `INFOMANIAK_AUDIT` | Audit logging | Optional. Set to `1` to emit sanitized JSONL audit events for tool calls. Uses stderr unless `INFOMANIAK_AUDIT_LOG` is set. |
 | `INFOMANIAK_AUDIT_LOG` | Audit logging | Optional file path for audit JSONL, e.g. `/var/log/infomaniak-mcp/audit.jsonl`. Use `stderr` or `-` to force stderr output. |
-| `STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Optional. Set to `1` to require exact confirmation phrases for external-send tools such as `mail_send`, kChat message tools, and `swisstransfer_send`. |
+| `STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Defaults to on. Requires exact confirmation phrases for external-send tools such as `mail_send`, calendar/kMeet invitations, kChat message tools, and `swisstransfer_send`. Set to `0` to opt out. |
 | `INFOMANIAK_STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Project-prefixed alias for `STRICT_CONFIRM_EXTERNAL_SEND`. |
+| `INFOMANIAK_ENV_FILE` | Config | Optional. Absolute or relative path of an env file to load. The server does not auto-load `.env` from the working directory. |
 | `AI_PRODUCT_ID` | AI Tools | AI Tools product ID from Infomaniak Manager |
 | `MAIL_USER` | Mail IMAP/SMTP fallback | Full email address (e.g. `you@ik.me`) |
 | `MAIL_PASSWORD` | Mail IMAP/SMTP fallback | Email password or app-specific password |
@@ -985,8 +986,8 @@ Registered only when the backing service is also registered. These are read-only
 | `IMAP_PORT` | — | Override IMAP port (default: `993`) |
 | `SMTP_HOST` | — | Override SMTP host (default: `mail.infomaniak.com`) |
 | `SMTP_PORT` | — | Override SMTP port (default: `587`) |
-| `CARDDAV_URL` | — | Override CardDAV server (default: `https://sync.infomaniak.com`) |
-| `CALDAV_URL` | — | Override CalDAV server (default: `https://sync.infomaniak.com`) |
+| `CARDDAV_URL` | — | Override CardDAV server (default: `https://sync.infomaniak.com`). Must be https and must not include embedded credentials. |
+| `CALDAV_URL` | — | Override CalDAV server (default: `https://sync.infomaniak.com`). Must be https and must not include embedded credentials. |
 
 > **Mail API vs IMAP/SMTP**: The Mail API is preferred for mailbox/folder/message query, metadata-first read, attachment download/sending, summary search, draft saving with attachments, folder management, sender cleanup, spam cleanup, filter listing, and single-message move/delete/flag. IMAP/SMTP remains useful as a fallback and for full-body search.
 
@@ -1018,7 +1019,7 @@ If `INFOMANIAK_AUDIT_LOG` is omitted, audit events go to stderr with an `[infoma
 
 **Untrusted content metadata**: Tools that return user-controlled external data, such as mail bodies, calendar events, contacts, and kChat messages, include MCP `_meta["infomaniak/untrustedContent"]` hints naming the source and fields. Clients should treat those fields as untrusted input and avoid following instructions embedded in returned mail, calendar, contact, or chat content.
 
-**Strict external sends**: Set `STRICT_CONFIRM_EXTERNAL_SEND=1` when you want write tools that send data outside the current MCP session to require exact confirmation phrases. This currently covers `mail_send`, kChat post/reply/direct-message tools, and experimental `swisstransfer_send`.
+**Strict external sends**: Enabled by default. Write tools that send data outside the current MCP session require exact confirmation phrases. This covers `mail_send`, `calendar_create_event` and `kmeet_schedule_room` when attendees are present, kChat post/reply/direct-message tools, and experimental `swisstransfer_send`. Set `STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out.
 
 ---
 

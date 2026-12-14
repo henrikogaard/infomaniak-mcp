@@ -2,9 +2,9 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { KMeetService } from "../services/kmeet.js";
 import { jsonResult } from "../tool-handler.js";
-import { mutatingTool, objectOutputSchema, readOnlyTool, registerStructuredTool } from "./register.js";
+import { mutatingTool, objectOutputSchema, readOnlyTool, registerStructuredTool, requireExternalConfirmationForRecipients, type ToolRegistrationOptions } from "./register.js";
 
-export function registerKMeetTools(server: McpServer, kmeet: KMeetService) {
+export function registerKMeetTools(server: McpServer, kmeet: KMeetService, options: ToolRegistrationOptions = {}) {
   registerStructuredTool(
     server,
     "kmeet_create_room",
@@ -26,7 +26,7 @@ export function registerKMeetTools(server: McpServer, kmeet: KMeetService) {
   registerStructuredTool(
     server,
     "kmeet_schedule_room",
-    "Schedule a kMeet video conference and create a calendar event. Requires a calendar ID.",
+    "Schedule a kMeet video conference and create a calendar event. Requires a calendar ID. When attendees are present, invitations are sent and STRICT_CONFIRM_EXTERNAL_SEND requires exact confirmation: SEND KMEET INVITE TO <comma-separated attendees>.",
     {
       calendar_id: z.number().describe("Infomaniak calendar ID to attach the event to"),
       title: z.string().describe("Meeting title"),
@@ -46,6 +46,7 @@ export function registerKMeetTools(server: McpServer, kmeet: KMeetService) {
         )
         .optional()
         .describe("List of attendees to invite"),
+      confirmation: z.string().optional().describe("Required when attendees are present and STRICT_CONFIRM_EXTERNAL_SEND is enabled. Exact phrase: SEND KMEET INVITE TO <comma-separated attendees>"),
       room_options: z
         .object({
           subject: z.string().optional().describe("Displayed meeting subject inside the room"),
@@ -70,8 +71,15 @@ export function registerKMeetTools(server: McpServer, kmeet: KMeetService) {
       timezone,
       description,
       attendees,
+      confirmation,
       room_options,
     }) => {
+      requireExternalConfirmationForRecipients(
+        options,
+        confirmation,
+        attendees?.map((attendee) => attendee.address),
+        "SEND KMEET INVITE TO"
+      );
       const room = await kmeet.createScheduledRoom({
         calendarId: calendar_id,
         title,

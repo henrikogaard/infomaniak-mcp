@@ -56,14 +56,13 @@ export class ChkService {
       await this.api.delete(`/1/url-shortener/${id}`);
       return;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.includes("/1/url-shortener/")) {
+      if (!isMissingDeleteMethod(error)) {
         throw error;
       }
     }
 
-    // The live Chk API currently advertises DELETE but may return 404 for valid codes.
-    // Expiring the link in the past reliably disables it.
+    // Some deployments advertise DELETE but reject it with 404/405 for valid codes.
+    // Expiring the link in the past disables it when DELETE is unavailable.
     await this.api.put(`/1/url-shortener/${id}`, {
       expiration_date: Math.floor(Date.now() / 1000) - 60,
     });
@@ -96,6 +95,11 @@ function normalizeTimestamp(value: number | string | null | undefined): string |
 
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+}
+
+function isMissingDeleteMethod(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /Infomaniak API DELETE \/1\/url-shortener\/.+ → (404|405):/.test(message);
 }
 
 function toEpochSeconds(value: string): number | string {

@@ -202,3 +202,36 @@ test("KDriveService supports invitations and files shared with the user", async 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("KDriveService download enforces a body size cap", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    headers: {
+      get() {
+        return "application/octet-stream";
+      },
+    },
+    async json() {
+      return {};
+    },
+    async text() {
+      return "";
+    },
+    async arrayBuffer() {
+      return new Uint8Array(32).buffer;
+    },
+  });
+
+  try {
+    const kdrive = new KDriveService(makeConfig());
+    await assert.rejects(
+      () => kdrive.downloadFile(123, { maxBytes: 8 }),
+      /exceeded maximum size/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

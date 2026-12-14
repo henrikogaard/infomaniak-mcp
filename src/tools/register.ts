@@ -73,3 +73,14 @@ export function requireExternalConfirmation(
   if (!options?.strictExternalSend) return;
   requireConfirmation(actual, expected);
 }
+
+export function requireExternalConfirmationForRecipients(
+  options: ToolRegistrationOptions | undefined,
+  actual: string | undefined,
+  recipients: string[] | undefined,
+  expectedPrefix: string
+): void {
+  const normalized = (recipients ?? []).map((recipient) => recipient.trim()).filter(Boolean);
+  if (normalized.length === 0) return;
+  requireExternalConfirmation(options, actual, `${expectedPrefix} ${normalized.join(",")}`);
+}

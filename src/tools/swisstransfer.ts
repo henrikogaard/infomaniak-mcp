@@ -22,7 +22,7 @@ export function registerSwissTransferTools(server: McpServer, st: SwissTransferS
       password: z.string().optional().describe("Password to protect the transfer"),
       expiration_days: z.number().optional().describe("Days until expiration (default: 30)"),
       download_limit: z.number().optional().describe("Max number of downloads (0 = unlimited)"),
-      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND=1. Exact phrase: CREATE SWISS TRANSFER"),
+      confirmation: z.string().optional().describe("Required unless STRICT_CONFIRM_EXTERNAL_SEND is disabled. Exact phrase: CREATE SWISS TRANSFER"),
     },
     mutatingTool,
     async ({ files, recaptcha_token, recaptcha_version, author_email, message, recipients, password, expiration_days, download_limit, confirmation }) => {

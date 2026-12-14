@@ -327,6 +327,24 @@ export interface MailToolService {
   listMailboxFilters?: (mailboxUuid?: string) => Promise<MailboxFiltersResult>;
 }
 
+export function smtpTransportOptions(config: Pick<Config, "smtpHost" | "smtpPort" | "mailUser" | "mailPassword">) {
+  const implicitTls = config.smtpPort === 465;
+  return {
+    host: config.smtpHost,
+    port: config.smtpPort,
+    secure: implicitTls,
+    requireTLS: !implicitTls,
+    auth: {
+      user: config.mailUser,
+      pass: config.mailPassword,
+    },
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.2" as const,
+    },
+  };
+}
+
 export class MailService {
   private config: Config;
 
@@ -356,15 +374,7 @@ export class MailService {
   }
 
   private createSmtpTransport(): Transporter {
-    return createTransport({
-      host: this.config.smtpHost,
-      port: this.config.smtpPort,
-      secure: this.config.smtpPort === 465,
-      auth: {
-        user: this.config.mailUser,
-        pass: this.config.mailPassword,
-      },
-    });
+    return createTransport(smtpTransportOptions(this.config));
   }
 
   async listFolders(): Promise<MailFolder[]> {

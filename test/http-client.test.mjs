@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { ThrottledHttpClient } from "../dist/services/http-client.js";
+import { readHttpBodyWithLimit, ThrottledHttpClient } from "../dist/services/http-client.js";
 
 function response(status, body = {}, headers = {}) {
   return {
@@ -54,4 +54,88 @@ test("ThrottledHttpClient retries transient 429 responses with bounded concurren
   assert.equal(second.status, 200);
   assert.equal(calls.length, 3);
   assert.equal(maxActive, 1);
+});
+
+test("ThrottledHttpClient does not retry non-idempotent methods by default", async () => {
+  const calls = [];
+  const client = new ThrottledHttpClient({
+    fetch: async () => {
+      calls.push("POST");
+      return response(500, { error: "upstream" });
+    },
+    retries: 2,
+    retryBaseDelayMs: 0,
+    timeoutMs: 1000,
+  });
+
+  const result = await client.fetch("https://api.example.test/send", { method: "POST", body: "{}" });
+  assert.equal(result.status, 500);
+  assert.equal(calls.length, 1);
+});
+
+test("ThrottledHttpClient retries POST only when retryNonIdempotent is set", async () => {
+  const calls = [];
+  const client = new ThrottledHttpClient({
+    fetch: async () => {
+      calls.push("POST");
+      if (calls.length === 1) {
+        return response(503, { error: "unavailable" });
+      }
+      return response(200, { ok: true });
+    },
+    retries: 1,
+    retryBaseDelayMs: 0,
+    timeoutMs: 1000,
+  });
+
+  const result = await client.fetch("https://api.example.test/send", {
+    method: "POST",
+    body: "{}",
+    retryNonIdempotent: true,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(calls.length, 2);
+});
+
+test("readHttpBodyWithLimit enforces the size cap while streaming", async () => {
+  const chunk = new Uint8Array(8).fill(1);
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(chunk);
+      controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+
+  await assert.rejects(
+    () => readHttpBodyWithLimit({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      body,
+      async json() { return {}; },
+      async text() { return ""; },
+    }, { maxBytes: 10 }),
+    /exceeded maximum size/
+  );
+});
+
+test("readHttpBodyWithLimit times out a stalled body read", async () => {
+  const body = new ReadableStream({
+    start() {
+      // Never enqueue or close: the reader waits until the timeout aborts.
+    },
+  });
+
+  await assert.rejects(
+    () => readHttpBodyWithLimit({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      body,
+      async json() { return {}; },
+      async text() { return ""; },
+    }, { maxBytes: 1024, timeoutMs: 20 }),
+    /timed out/
+  );
 });

@@ -91,9 +91,13 @@ export class KDriveService {
     return res.data as FileEntry;
   }
 
-  async downloadFile(fileId: number): Promise<string> {
+  async downloadFile(
+    fileId: number,
+    options: { maxBytes?: number; timeoutMs?: number } = {}
+  ): Promise<string> {
     const buf = await this.api.downloadRaw(
-      `/2/drive/${this.driveId}/files/${fileId}/download`
+      `/2/drive/${this.driveId}/files/${fileId}/download`,
+      options
     );
     return buf.toString("base64");
   }
