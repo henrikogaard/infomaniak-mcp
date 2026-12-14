@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadConfig } from "./config.js";
@@ -42,9 +43,10 @@ const toolFilter = createToolFilter({
   readOnly: config.readOnly || profileFilter?.readOnly === true,
 });
 
+const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 const server = new McpServer({
   name: "infomaniak-ksuite",
-  version: "1.1.0",
+  version: pkg.version,
 });
 const toolRegistry = createToolRegistry();
 const toolServer = createToolFilteredServer(server, toolFilter, toolRegistry);

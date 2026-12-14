@@ -3,14 +3,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadDotenv } from "dotenv";
+import { packageVersion } from "./runtime.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ListPromptsResultSchema, ListResourceTemplatesResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const scriptDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
-loadDotenv({ path: resolve(repoRoot, ".env"), override: false });
 
 const codexServerName = process.env.VERIFY_MCP_CODEX_SERVER ?? "";
 const codexConfig = codexServerName ? readCodexMcpConfig(codexServerName) : null;
@@ -37,7 +36,7 @@ transport.stderr?.on("data", (chunk) => stderrChunks.push(String(chunk)));
 
 const client = new Client({
   name: "infomaniak-mcp-verifier",
-  version: "1.1.0",
+  version: packageVersion,
 });
 
 try {

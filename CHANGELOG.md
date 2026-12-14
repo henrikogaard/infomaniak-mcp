@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [2.0.0]
 
 ### Changed
 - Safety: `STRICT_CONFIRM_EXTERNAL_SEND` now defaults to on. Set `STRICT_CONFIRM_EXTERNAL_SEND=0` or `INFOMANIAK_STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out
@@ -9,10 +9,12 @@
 - HTTP: transient retries now apply only to idempotent methods by default; POST and other non-idempotent methods retry only when the caller opts in
 - Calendar/kMeet: creating events or scheduled rooms with attendees uses the same external-send confirmation as `mail_send`
 - kDrive: access invitations now use strict external-send confirmation, and inline downloads enforce the configured limit against actual bytes rather than metadata alone
-- Runtime: Node.js 20.19.0 or newer is required by the updated mail dependencies
+- Require Node.js 22.9.0 or newer. Report the package version at MCP startup, rebuild before packing, and run release checks before publication.
+- Read-only smoke checks never send mail. The write scripts only send to the configured mailbox with `SMOKE_SEND_SELF=1`. Verification scripts load an env file only when explicitly configured.
 - Dependencies: upgraded the MCP SDK, Nodemailer, and Zod to security-fixed versions
 
 ### Fixed
+- Use the v3 kDrive file metadata endpoint. Validate folder page sizes from 5 to 1000 and accept nullable file metadata.
 - Contacts/Tasks: contact and task write URLs are resolved against the collection and must share the configured DAV server origin
 - API: the shared Infomaniak client validates route paths and treats event, link, room and file version identifiers as single path segments
 - Contacts/Tasks: encoded dot segments and separators cannot escape a DAV collection path

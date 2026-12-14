@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 
 const checks = [
+  ["npm run typecheck", "npm", ["run", "typecheck"]],
   ["npm test", "npm", ["test"]],
   ["git diff --check", "git", ["diff", "--check"]],
   ["npm pack --dry-run", "npm", ["pack", "--dry-run"]],

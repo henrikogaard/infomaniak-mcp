@@ -14,7 +14,7 @@ const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 const kdriveItemOutputSchema = z.object({
   id: z.union([z.number(), z.string()]),
   name: z.string(),
-  type: z.string(),
+  type: z.string().nullable(),
 }).passthrough();
 const kdriveItemArrayOutputSchema = {
   data: z.array(kdriveItemOutputSchema),
@@ -71,7 +71,7 @@ export function registerKDriveTools(server: McpServer, kdrive: KDriveService, op
     "List one cursor-style page of files and folders in a kDrive directory without changing the legacy array-returning list tool.",
     {
       folder_id: z.number().optional().describe("Folder ID (omit for root)"),
-      limit: z.number().int().min(1).max(500).optional().describe("Maximum number of items to return. Defaults to 100."),
+      limit: z.number().int().min(5).max(1000).optional().describe("Maximum number of items to return (5–1000). Defaults to 100."),
       cursor: z.string().optional().describe("Opaque cursor returned by the previous page."),
     },
     readOnlyTool,

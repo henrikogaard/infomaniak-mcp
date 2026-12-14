@@ -11,9 +11,9 @@ interface ApiResponse<T = unknown> {
 interface FileEntry {
   id: number;
   name: string;
-  type: string;
-  size?: number;
-  created_at?: string;
+  type: string | null;
+  size?: number | null;
+  created_at?: number | null;
   updated_at?: string;
   path?: string;
   [key: string]: unknown;
@@ -86,7 +86,7 @@ export class KDriveService {
 
   async getFileMetadata(fileId: number): Promise<FileEntry> {
     const res = (await this.api.get(
-      `/2/drive/${this.driveId}/files/${fileId}`
+      `/3/drive/${this.driveId}/files/${fileId}`
     )) as ApiResponse;
     return res.data as FileEntry;
   }

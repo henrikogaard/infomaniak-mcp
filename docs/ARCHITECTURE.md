@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the 1.0 runtime architecture for `@henrikogard/infomaniak-mcp`.
+This document describes the 2.0 runtime architecture for `@henrikogard/infomaniak-mcp`.
 
 The server is a local STDIO MCP server. It is intentionally user-scoped: it helps one Infomaniak user work with their own kSuite data. Tenant administration, organization-wide mail security, domains, hosting, and governance workflows belong in the admin-focused companion project, [`infomaniak-admin-mcp`](https://github.com/henrikogaard/infomaniak-admin-mcp).
 
@@ -189,7 +189,7 @@ Safety controls include:
 - MCP annotations for read-only, mutating, and destructive tools.
 - Exact confirmation phrases for destructive operations.
 - Preview-before-confirm flows for sender cleanup and spam cleanup.
-- Strict external-send confirmation is on by default (`STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out) for mail send, calendar/kMeet invitations, kChat message tools, and experimental Swiss Transfer send.
+- Strict external-send confirmation is on by default (`STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out) for mail send, kDrive access invitations, calendar/kMeet invitations, kChat message tools, and experimental Swiss Transfer send.
 - Optional `INFOMANIAK_READONLY=1` to hide mutating tools from `tools/list`.
 - Optional audit logging with redaction of secrets, bodies, confirmations, tokens, URL fragments, and email local parts.
 - `_meta["infomaniak/untrustedContent"]` hints for mail, calendar, contact, and kChat user-controlled fields.
@@ -222,7 +222,7 @@ Filtering changes only what the MCP client sees. It is not a substitute for leas
 
 ## Launch Defaults
 
-For 1.0:
+For 2.0:
 
 - Stable user-facing tools are enabled by credentials.
 - Swiss Transfer remains opt-in experimental.
