@@ -74,6 +74,26 @@ test("CalendarService caches calendar discovery across event listings", async ()
   }
 });
 
+test("CalendarService rejects event IDs that escape the calendar route", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    return jsonResponse({ result: "success", data: {} });
+  };
+
+  try {
+    const calendar = new CalendarService(makeConfig());
+    for (const id of ["../other", "part/part", "event?view=1"]) {
+      await assert.rejects(() => calendar.deleteEvent(id), /safe Infomaniak API path/);
+      await assert.rejects(() => calendar.updateEvent(id, {}), /safe Infomaniak API path/);
+    }
+    assert.equal(calls.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("CalendarService sends recurrence rules and reminder offsets when creating and updating events", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

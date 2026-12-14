@@ -258,7 +258,9 @@ function isExternalSendTool(toolName: string): boolean {
     toolName === "chk_create_short_url" ||
     toolName === "kdrive_create_share_link" ||
     toolName === "kdrive_update_share_link" ||
-    toolName === "kmeet_create_room";
+    toolName === "kmeet_create_room" ||
+    toolName === "kmeet_schedule_room" ||
+    toolName === "calendar_create_event";
 }
 
 function redactUrlLike(value: string): string {

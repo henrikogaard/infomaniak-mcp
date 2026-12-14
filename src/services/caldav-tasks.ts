@@ -1,6 +1,7 @@
 import ICAL from "ical.js";
 import { DAVClient, type DAVCalendar, type DAVCalendarObject } from "tsdav";
 import type { Config } from "../config.js";
+import { assertDavCollectionUrl, resolveDavObjectUrl } from "../dav-url.js";
 
 export interface CalDAVTask {
   id: string;
@@ -153,6 +154,9 @@ export class CalDAVTasksService {
 
   async listTasks(options: TaskListOptions = {}): Promise<CalDAVTask[]> {
     const client = await this.getClient();
+    if (options.calendarUrl) {
+      assertDavCollectionUrl(options.calendarUrl, this.config.calDavUrl, "Task calendar URL");
+    }
     const calendars = await this.fetchTaskCalendars(client);
     const targetCalendars = options.calendarUrl
       ? calendars.filter((calendar) => calendar.url === options.calendarUrl)
@@ -214,7 +218,7 @@ export class CalDAVTasksService {
 
     await client.updateCalendarObject({
       calendarObject: {
-        url: match.object.url,
+        url: this.resolvedObjectUrl(match),
         etag: match.object.etag,
         data: updatedData,
       },
@@ -238,7 +242,7 @@ export class CalDAVTasksService {
 
     await client.deleteCalendarObject({
       calendarObject: {
-        url: match.object.url,
+        url: this.resolvedObjectUrl(match),
         etag: match.object.etag,
       },
     });
@@ -286,7 +290,19 @@ export class CalDAVTasksService {
     );
   }
 
+  private resolvedObjectUrl(match: { object: DAVCalendarObject; calendar: DAVCalendar }): string {
+    return resolveDavObjectUrl(
+      match.object.url,
+      match.calendar.url,
+      this.config.calDavUrl,
+      "Task URL"
+    );
+  }
+
   private async getWritableCalendar(client: DAVClient, calendarUrl?: string): Promise<DAVCalendar> {
+    if (calendarUrl) {
+      assertDavCollectionUrl(calendarUrl, this.config.calDavUrl, "Task calendar URL");
+    }
     const calendars = await this.fetchTaskCalendars(client);
     const calendar = calendarUrl
       ? calendars.find((candidate) => candidate.url === calendarUrl)
@@ -295,6 +311,7 @@ export class CalDAVTasksService {
     if (!calendar) {
       throw new Error(calendarUrl ? `Task calendar not found: ${calendarUrl}` : "No task-capable calendar found");
     }
+    assertDavCollectionUrl(calendar.url, this.config.calDavUrl, "Task calendar URL");
     return calendar;
   }
 
@@ -303,6 +320,9 @@ export class CalDAVTasksService {
     taskId: string,
     calendarUrl?: string
   ): Promise<{ task: CalDAVTask; object: DAVCalendarObject; calendar: DAVCalendar }> {
+    if (calendarUrl) {
+      assertDavCollectionUrl(calendarUrl, this.config.calDavUrl, "Task calendar URL");
+    }
     const calendars = await this.fetchTaskCalendars(client);
     const targetCalendars = calendarUrl
       ? calendars.filter((calendar) => calendar.url === calendarUrl)

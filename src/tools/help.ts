@@ -252,7 +252,9 @@ function confirmationHintForTool(name: string): string | undefined {
   if (name === "kdrive_delete") return "Requires: DELETE <file_id>";
   if (name === "kdrive_delete_share_link") return "Requires: DELETE SHARE LINK <file_id>";
   if (name === "kdrive_delete_comment") return "Requires: DELETE COMMENT <comment_id>";
+  if (name === "calendar_create_event") return "When attendees are present, strict external-send confirmation may be required.";
   if (name === "calendar_delete_event") return "Requires exact confirmation.";
+  if (name === "kmeet_schedule_room") return "When attendees are present, strict external-send confirmation may be required.";
   if (name === "contacts_delete") return "Requires exact confirmation.";
   if (name === "tasks_delete") return "Requires exact confirmation.";
   if (name === "chk_delete_short_url") return "Requires exact confirmation.";

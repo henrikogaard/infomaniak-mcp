@@ -462,6 +462,133 @@ test("kdrive_download_file saves large downloads and returns a resource link", a
   }
 });
 
+test("kdrive_download_file does not inline files with unknown size", async () => {
+  const server = createRecordingServer();
+  const content = Buffer.from("unknown size payload");
+  let downloaded = false;
+
+  registerKDriveTools(server, {
+    async searchFiles() {},
+    async listFiles() {},
+    async getFileMetadata() {
+      return { id: 7, name: "notes.txt", type: "file" };
+    },
+    async downloadFile() {
+      downloaded = true;
+      return content.toString("base64");
+    },
+    async uploadFile() {},
+    async createFolder() {},
+    async deleteFile() {},
+    async moveFile() {},
+    async renameFile() {},
+    async getShareLink() {},
+    async createShareLink() {},
+    async updateShareLink() {},
+    async deleteShareLink() {},
+    async listShareLinks() {},
+    async listVersions() {},
+    async restoreVersion() {},
+    async restoreVersionToDirectory() {},
+    async listTrash() {},
+    async restoreFromTrash() {},
+    async listComments() {},
+    async addComment() {},
+    async replyToComment() {},
+    async deleteComment() {},
+    async listFileActivities() {},
+    async listRecents() {},
+  });
+
+  const inlineAttempt = await server.tools.get("kdrive_download_file").callback({
+    file_id: 7,
+    include_base64: true,
+  });
+  assert.equal(inlineAttempt.isError, true);
+  assert.match(inlineAttempt.content[0].text, /unknown/i);
+  assert.equal(downloaded, false);
+
+  const result = await server.tools.get("kdrive_download_file").callback({ file_id: 7 });
+  const filePath = result.structuredContent.filePath;
+  try {
+    assert.equal(downloaded, true);
+    assert.equal(result.structuredContent.contentBase64, undefined);
+    assert.equal(readFileSync(filePath, "utf8"), "unknown size payload");
+  } finally {
+    rmSync(filePath, { force: true });
+  }
+});
+
+test("kdrive_download_file enforces the inline limit against actual bytes", async () => {
+  const server = createRecordingServer();
+  const content = Buffer.from("metadata understated this payload");
+
+  registerKDriveTools(server, {
+    async getFileMetadata() {
+      return { id: 8, name: "report.txt", type: "file", size: 4 };
+    },
+    async downloadFile() {
+      return content.toString("base64");
+    },
+  });
+
+  const result = await server.tools.get("kdrive_download_file").callback({
+    file_id: 8,
+    include_base64: true,
+    max_inline_bytes: 8,
+  });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /actual file size is 33 bytes/i);
+  assert.equal(result.structuredContent, undefined);
+
+  for (const options of [{ max_inline_bytes: 8 }, { include_base64: false }]) {
+    const saved = await server.tools.get("kdrive_download_file").callback({ file_id: 8, ...options });
+    const { filePath, size, contentBase64 } = saved.structuredContent;
+    assert.ok(filePath);
+    try {
+      assert.equal(size, content.length);
+      assert.equal(contentBase64, undefined);
+      assert.deepEqual(readFileSync(filePath), content);
+    } finally {
+      rmSync(filePath, { force: true });
+    }
+  }
+});
+
+test("kdrive_share_access requires external-send confirmation in strict mode", async () => {
+  const server = createRecordingServer();
+  const calls = [];
+  registerKDriveTools(
+    server,
+    {
+      async shareAccess(...args) {
+        calls.push(args);
+        return { invited: true };
+      },
+    },
+    { strictExternalSend: true }
+  );
+
+  const tool = server.tools.get("kdrive_share_access");
+  const rejected = await tool.callback({
+    file_id: 42,
+    emails: ["ada@example.com"],
+    right: "read",
+  });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.content[0].text, /confirmation/i);
+  assert.equal(calls.length, 0);
+
+  const accepted = await tool.callback({
+    file_id: 42,
+    emails: ["ada@example.com"],
+    right: "read",
+    confirmation: "SHARE KDRIVE ACCESS TO ada@example.com",
+  });
+  assert.equal(accepted.isError, undefined);
+  assert.equal(calls.length, 1);
+});
+
 test("destructive non-mail tools require exact confirmation phrases", async () => {
   const server = createRecordingServer();
   const calls = [];
@@ -569,6 +696,77 @@ test("destructive non-mail tools require exact confirmation phrases", async () =
     ["tasks_delete", "task-1"],
     ["chk_delete_short_url", "short-1"],
   ]);
+});
+
+test("calendar and kMeet invitation tools require external-send confirmation when attendees are present", async () => {
+  const server = createRecordingServer();
+  const created = [];
+
+  registerCalendarTools(server, {
+    async listCalendars() {},
+    async listEvents() {},
+    async createEvent(params) {
+      created.push(["calendar", params]);
+      return { id: "event-1", title: params.title };
+    },
+    async updateEvent() {},
+    async deleteEvent() {},
+  }, { strictExternalSend: true });
+
+  registerKMeetTools(server, {
+    createInstantRoom() {},
+    async createScheduledRoom(params) {
+      created.push(["kmeet", params]);
+      return { id: "room-1", title: params.title };
+    },
+    async getRoomSettings() {},
+  }, { strictExternalSend: true });
+
+  const unsafeCalendar = await server.tools.get("calendar_create_event").callback({
+    title: "Planning",
+    start: "2026-06-01T09:00:00",
+    end: "2026-06-01T10:00:00",
+    attendees: ["ada@example.com"],
+  });
+  assert.equal(unsafeCalendar.isError, true);
+  assert.match(unsafeCalendar.content[0].text, /SEND CALENDAR INVITE TO ada@example.com/);
+
+  const confirmedCalendar = await server.tools.get("calendar_create_event").callback({
+    title: "Planning",
+    start: "2026-06-01T09:00:00",
+    end: "2026-06-01T10:00:00",
+    attendees: ["ada@example.com"],
+    confirmation: "SEND CALENDAR INVITE TO ada@example.com",
+  });
+  assert.equal(confirmedCalendar.isError, undefined);
+
+  const noInvite = await server.tools.get("calendar_create_event").callback({
+    title: "Solo",
+    start: "2026-06-01T09:00:00",
+    end: "2026-06-01T10:00:00",
+  });
+  assert.equal(noInvite.isError, undefined);
+
+  const unsafeMeet = await server.tools.get("kmeet_schedule_room").callback({
+    calendar_id: 1,
+    title: "Standup",
+    starting_at: "2026-06-01 09:00:00",
+    ending_at: "2026-06-01 09:30:00",
+    attendees: [{ address: "ada@example.com" }],
+  });
+  assert.equal(unsafeMeet.isError, true);
+  assert.match(unsafeMeet.content[0].text, /SEND KMEET INVITE TO ada@example.com/);
+
+  const confirmedMeet = await server.tools.get("kmeet_schedule_room").callback({
+    calendar_id: 1,
+    title: "Standup",
+    starting_at: "2026-06-01 09:00:00",
+    ending_at: "2026-06-01 09:30:00",
+    attendees: [{ address: "ada@example.com" }],
+    confirmation: "SEND KMEET INVITE TO ada@example.com",
+  });
+  assert.equal(confirmedMeet.isError, undefined);
+  assert.equal(created.length, 3);
 });
 
 test("kChat direct messages can require exact external-send confirmation", async () => {

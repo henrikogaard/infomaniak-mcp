@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { InfomaniakAPI } from "./infomaniak-api.js";
+import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
 import { randomBytes } from "node:crypto";
 
 interface ScheduledRoom {
@@ -102,7 +102,7 @@ export class KMeetService {
 
   async getRoomSettings(roomId: string): Promise<Record<string, unknown>> {
     const res = (await this.api.get(
-      `/1/kmeet/rooms/${encodeURIComponent(roomId)}/settings`
+      `/1/kmeet/rooms/${apiPathSegment(roomId)}/settings`
     )) as { data?: unknown };
     return res.data as Record<string, unknown>;
   }

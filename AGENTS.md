@@ -46,7 +46,7 @@ src/
 ## Build & run
 
 ```bash
-npm install
+npm ci
 npm run build          # tsc → dist/
 npm start              # node dist/index.js
 ```

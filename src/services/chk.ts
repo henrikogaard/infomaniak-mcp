@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { InfomaniakAPI } from "./infomaniak-api.js";
+import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
 
 interface ApiResponse {
   data?: unknown;
@@ -52,19 +52,19 @@ export class ChkService {
   }
 
   async deleteShortUrl(id: string): Promise<void> {
+    const path = `/1/url-shortener/${apiPathSegment(id)}`;
     try {
-      await this.api.delete(`/1/url-shortener/${id}`);
+      await this.api.delete(path);
       return;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.includes("/1/url-shortener/")) {
+      if (!isMissingDeleteMethod(error)) {
         throw error;
       }
     }
 
-    // The live Chk API currently advertises DELETE but may return 404 for valid codes.
-    // Expiring the link in the past reliably disables it.
-    await this.api.put(`/1/url-shortener/${id}`, {
+    // Some deployments advertise DELETE but reject it with 404/405 for valid codes.
+    // Expiring the link in the past disables it when DELETE is unavailable.
+    await this.api.put(path, {
       expiration_date: Math.floor(Date.now() / 1000) - 60,
     });
   }
@@ -96,6 +96,11 @@ function normalizeTimestamp(value: number | string | null | undefined): string |
 
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+}
+
+function isMissingDeleteMethod(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /Infomaniak API DELETE \/1\/url-shortener\/.+ → (404|405):/.test(message);
 }
 
 function toEpochSeconds(value: string): number | string {

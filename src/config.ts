@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { config as loadDotenv } from "dotenv";
+import { assertHttpsUrlWithoutCredentials } from "./dav-url.js";
 
 export interface Config {
   // Infomaniak REST API token (for kDrive, Calendar, AI, Chk, kMeet)
@@ -43,28 +43,38 @@ export interface Config {
   strictExternalSend: boolean;
 }
 
-function parseBooleanEnv(value: string | undefined): boolean {
-  if (!value) return false;
-  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
+const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
+const FALSE_VALUES = new Set(["0", "false", "no", "off"]);
+const DEFAULT_DAV_URL = "https://sync.infomaniak.com";
+
+function parseBooleanEnv(value: string | undefined, defaultValue = false): boolean {
+  if (value === undefined || value.trim() === "") return defaultValue;
+  const normalized = value.trim().toLowerCase();
+  if (TRUE_VALUES.has(normalized)) return true;
+  if (FALSE_VALUES.has(normalized)) return false;
+  return defaultValue;
 }
 
 function loadEnvFiles(): void {
-  const currentFileDir = dirname(fileURLToPath(import.meta.url));
-  const candidatePaths = [
-    resolve(process.cwd(), ".env"),
-    resolve(currentFileDir, "../.env"),
-  ];
+  const envFile = process.env.INFOMANIAK_ENV_FILE?.trim();
+  if (!envFile) return;
 
-  for (const envPath of candidatePaths) {
-    if (!existsSync(envPath)) continue;
-    loadDotenv({ path: envPath, override: false });
+  const envPath = resolve(envFile);
+  if (!existsSync(envPath)) {
+    throw new Error(`INFOMANIAK_ENV_FILE does not exist: ${envPath}`);
   }
+  loadDotenv({ path: envPath, override: false });
 }
 
 function parsePositiveIntegerEnv(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = parseInt(value, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseDavServerUrl(value: string | undefined, name: string): string {
+  const url = (value?.trim() || DEFAULT_DAV_URL);
+  return assertHttpsUrlWithoutCredentials(url, name).href.replace(/\/+$/, "");
 }
 
 export function loadConfig(): Config {
@@ -87,8 +97,8 @@ export function loadConfig(): Config {
     // DAV credentials default to mail credentials if not set separately
     davUser: process.env.DAV_USER ?? mailUser,
     davPassword: process.env.DAV_PASSWORD ?? mailPassword,
-    cardDavUrl: process.env.CARDDAV_URL ?? "https://sync.infomaniak.com",
-    calDavUrl: process.env.CALDAV_URL ?? "https://sync.infomaniak.com",
+    cardDavUrl: parseDavServerUrl(process.env.CARDDAV_URL, "CARDDAV_URL"),
+    calDavUrl: parseDavServerUrl(process.env.CALDAV_URL, "CALDAV_URL"),
     enableExperimentalSwissTransfer: parseBooleanEnv(process.env.ENABLE_EXPERIMENTAL_SWISSTRANSFER),
     kchatToken: process.env.KCHAT_TOKEN ?? "",
     kchatTeamName: process.env.KCHAT_TEAM_NAME ?? "",
@@ -98,6 +108,9 @@ export function loadConfig(): Config {
     toolProfile: process.env.INFOMANIAK_PROFILE ?? "",
     readOnly: parseBooleanEnv(process.env.INFOMANIAK_READONLY ?? process.env.INFOMANIAK_READ_ONLY),
     davCacheTtlMs: parsePositiveIntegerEnv(process.env.INFOMANIAK_DAV_CACHE_TTL_MS, 30000),
-    strictExternalSend: parseBooleanEnv(process.env.STRICT_CONFIRM_EXTERNAL_SEND ?? process.env.INFOMANIAK_STRICT_CONFIRM_EXTERNAL_SEND),
+    strictExternalSend: parseBooleanEnv(
+      process.env.STRICT_CONFIRM_EXTERNAL_SEND ?? process.env.INFOMANIAK_STRICT_CONFIRM_EXTERNAL_SEND,
+      true
+    ),
   };
 }

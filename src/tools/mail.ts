@@ -423,12 +423,12 @@ export function registerMailTools(server: McpServer, mail: MailToolService, opti
     "mail_send",
     "Send an email message. Supports plain text and/or HTML body, file attachments, CC/BCC, and reply threading.",
     {
-      to: z.array(z.string()).describe("Recipient email addresses"),
+      to: z.array(z.string().email()).describe("Recipient email addresses"),
       subject: z.string().describe("Email subject"),
       text: z.string().optional().describe("Plain text body"),
       html: z.string().optional().describe("HTML body"),
-      cc: z.array(z.string()).optional().describe("CC recipients"),
-      bcc: z.array(z.string()).optional().describe("BCC recipients"),
+      cc: z.array(z.string().email()).optional().describe("CC recipients"),
+      bcc: z.array(z.string().email()).optional().describe("BCC recipients"),
       attachments: z.array(z.object({
         filename: z.string().describe("Attachment filename"),
         base64_content: z.string().describe("Base64-encoded attachment content"),
@@ -438,7 +438,7 @@ export function registerMailTools(server: McpServer, mail: MailToolService, opti
       })).optional().describe("Optional attachments to include"),
       reply_to_message_id: z.string().optional().describe("Message-ID to reply to (for threading)"),
       references: z.array(z.string()).optional().describe("Message-ID references chain (for threading)"),
-      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND=1. Exact phrase: SEND MAIL TO <comma-separated recipients>"),
+      confirmation: z.string().optional().describe("Required unless STRICT_CONFIRM_EXTERNAL_SEND is disabled. Exact phrase: SEND MAIL TO <comma-separated recipients>"),
     },
     mutating,
     async ({ to, subject, text, html, cc, bcc, attachments, reply_to_message_id, references, confirmation }) => {
@@ -465,12 +465,12 @@ export function registerMailTools(server: McpServer, mail: MailToolService, opti
       "mail_save_draft",
       "Save an email draft without sending it. Supports plain text/HTML, CC/BCC, reply threading, and attachments when the configured backend supports draft attachments.",
       {
-        to: z.array(z.string()).describe("Draft recipient email addresses"),
+        to: z.array(z.string().email()).describe("Draft recipient email addresses"),
         subject: z.string().describe("Draft subject"),
         text: z.string().optional().describe("Plain text body"),
         html: z.string().optional().describe("HTML body"),
-        cc: z.array(z.string()).optional().describe("CC recipients"),
-        bcc: z.array(z.string()).optional().describe("BCC recipients"),
+        cc: z.array(z.string().email()).optional().describe("CC recipients"),
+        bcc: z.array(z.string().email()).optional().describe("BCC recipients"),
         attachments: z.array(z.object({
           filename: z.string().describe("Attachment filename"),
           base64_content: z.string().describe("Base64-encoded attachment content"),
