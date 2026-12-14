@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { InfomaniakAPI } from "./infomaniak-api.js";
+import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
 
 interface ApiResponse {
   data?: unknown;
@@ -52,8 +52,9 @@ export class ChkService {
   }
 
   async deleteShortUrl(id: string): Promise<void> {
+    const path = `/1/url-shortener/${apiPathSegment(id)}`;
     try {
-      await this.api.delete(`/1/url-shortener/${id}`);
+      await this.api.delete(path);
       return;
     } catch (error) {
       if (!isMissingDeleteMethod(error)) {
@@ -63,7 +64,7 @@ export class ChkService {
 
     // Some deployments advertise DELETE but reject it with 404/405 for valid codes.
     // Expiring the link in the past disables it when DELETE is unavailable.
-    await this.api.put(`/1/url-shortener/${id}`, {
+    await this.api.put(path, {
       expiration_date: Math.floor(Date.now() / 1000) - 60,
     });
   }

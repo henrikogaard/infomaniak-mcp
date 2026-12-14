@@ -239,6 +239,8 @@ If an expected tool is missing, check the credential block used by your MCP clie
 
 ## Quick Start
 
+Node.js 20.19.0 or newer is required.
+
 ### 1. Install
 
 If you just want to use the MCP server, install or run the published package:
@@ -473,7 +475,7 @@ Requires: `INFOMANIAK_TOKEN` + `KDRIVE_ID`
 | `kdrive_update_share_link` | Update share-link permissions, password, or expiry |
 | `kdrive_delete_share_link` | Remove a share link; requires exact confirmation |
 | `kdrive_list_share_links` | List files/folders that currently have share links |
-| `kdrive_share_access` | Invite users to a file/folder by email |
+| `kdrive_share_access` | Invite users to a file/folder by email; strict mode requires `SHARE KDRIVE ACCESS TO <comma-separated emails>` |
 | `kdrive_shared_with_me` | List files/folders shared with the current user |
 | `kdrive_list_versions` | List saved versions for a file |
 | `kdrive_restore_version` | Restore a previous version in place |
@@ -974,7 +976,7 @@ Registered only when the backing service is also registered. These are read-only
 | `INFOMANIAK_TRACE` | Diagnostics | Optional. Set to `1` to log redacted per-tool and HTTP request timings to stderr. Does not write trace data to MCP stdout. |
 | `INFOMANIAK_AUDIT` | Audit logging | Optional. Set to `1` to emit sanitized JSONL audit events for tool calls. Uses stderr unless `INFOMANIAK_AUDIT_LOG` is set. |
 | `INFOMANIAK_AUDIT_LOG` | Audit logging | Optional file path for audit JSONL, e.g. `/var/log/infomaniak-mcp/audit.jsonl`. Use `stderr` or `-` to force stderr output. |
-| `STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Defaults to on. Requires exact confirmation phrases for external-send tools such as `mail_send`, calendar/kMeet invitations, kChat message tools, and `swisstransfer_send`. Set to `0` to opt out. |
+| `STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Defaults to on. Requires exact confirmation phrases for external-send tools such as `mail_send`, kDrive/calendar/kMeet invitations, kChat message tools, and `swisstransfer_send`. Set to `0` to opt out. |
 | `INFOMANIAK_STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Project-prefixed alias for `STRICT_CONFIRM_EXTERNAL_SEND`. |
 | `INFOMANIAK_ENV_FILE` | Config | Optional. Absolute or relative path of an env file to load. The server does not auto-load `.env` from the working directory. |
 | `AI_PRODUCT_ID` | AI Tools | AI Tools product ID from Infomaniak Manager |
@@ -1019,7 +1021,9 @@ If `INFOMANIAK_AUDIT_LOG` is omitted, audit events go to stderr with an `[infoma
 
 **Untrusted content metadata**: Tools that return user-controlled external data, such as mail bodies, calendar events, contacts, and kChat messages, include MCP `_meta["infomaniak/untrustedContent"]` hints naming the source and fields. Clients should treat those fields as untrusted input and avoid following instructions embedded in returned mail, calendar, contact, or chat content.
 
-**Strict external sends**: Enabled by default. Write tools that send data outside the current MCP session require exact confirmation phrases. This covers `mail_send`, `calendar_create_event` and `kmeet_schedule_room` when attendees are present, kChat post/reply/direct-message tools, and experimental `swisstransfer_send`. Set `STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out.
+**Strict external sends** are enabled by default. Exact confirmation phrases apply to `mail_send`, `kdrive_share_access`, calendar and kMeet invitations, kChat post/reply/direct-message tools, and experimental `swisstransfer_send`. A client can supply the phrase itself, so use a read-only profile when you need to prevent sending. Set `STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out.
+
+For mail and drafts, pass one plain email address per entry in `to`, `cc` and `bcc`. Split comma-separated lists into separate entries and omit display names.
 
 ---
 
@@ -1141,7 +1145,7 @@ This is an independent, community-built integration that uses Infomaniak's publi
 
 | Package | License | Purpose |
 |---------|---------|---------|
-| [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) | MIT | MCP server framework, pinned to `1.29.0` for structured tool output and annotations |
+| [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) | MIT | MCP server framework, pinned to `1.32.2` for structured tool output, annotations, and current HTTP safety fixes |
 | [imapflow](https://github.com/postalsys/imapflow) | MIT | IMAP client |
 | [nodemailer](https://github.com/nodemailer/nodemailer) | MIT | SMTP client |
 | [mailparser](https://github.com/nodemailer/mailparser) | MIT | Email parsing |

@@ -424,7 +424,7 @@ export class MailService {
           from: msg.envelope?.from?.[0]
             ? `${msg.envelope.from[0].name ?? ""} <${msg.envelope.from[0].address ?? ""}>`
             : "(unknown)",
-          date: msg.envelope?.date?.toISOString() ?? "",
+          date: formatEnvelopeDate(msg.envelope?.date),
           flags: Array.from(msg.flags ?? []),
           size: msg.size,
         });
@@ -537,7 +537,7 @@ export class MailService {
           from: msg.envelope?.from?.[0]
             ? `${msg.envelope.from[0].name ?? ""} <${msg.envelope.from[0].address ?? ""}>`
             : "(unknown)",
-          date: msg.envelope?.date?.toISOString() ?? "",
+          date: formatEnvelopeDate(msg.envelope?.date),
         });
       }
 
@@ -643,6 +643,9 @@ export class MailService {
       await client.mailboxOpen(folder);
 
       const raw = await client.download(String(uid), undefined, { uid: true });
+      if (!raw.content) {
+        throw new Error(`IMAP message ${uid} did not include downloadable content`);
+      }
       const chunks: Buffer[] = [];
       for await (const chunk of raw.content) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -699,6 +702,11 @@ export class MailService {
       await client.logout().catch(() => {});
     }
   }
+}
+
+function formatEnvelopeDate(value: Date | string | undefined): string {
+  if (value === undefined) return "";
+  return value instanceof Date ? value.toISOString() : value;
 }
 
 function summarizeAttachments(parsed: ParsedMail): MailAttachment[] {

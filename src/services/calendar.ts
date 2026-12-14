@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { InfomaniakAPI } from "./infomaniak-api.js";
+import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
 
 interface ApiResponse {
   data?: unknown;
@@ -152,7 +152,7 @@ export class CalendarService {
   }
 
   async deleteEvent(eventId: string): Promise<void> {
-    await this.api.delete(`/1/calendar/pim/event/${eventId}`);
+    await this.api.delete(`/1/calendar/pim/event/${apiPathSegment(eventId)}`);
   }
 
   async updateEvent(eventId: string, params: {
@@ -165,6 +165,7 @@ export class CalendarService {
     reminderMinutes?: number[];
     clearReminders?: boolean;
   }): Promise<CalendarEvent> {
+    const path = `/1/calendar/pim/event/${apiPathSegment(eventId)}`;
     const { timezone } = await this.getUserProfile();
     const current = await this.findEventById(eventId);
 
@@ -190,7 +191,7 @@ export class CalendarService {
       fallbackReminders: current.reminders,
     });
 
-    const res = (await this.api.put(`/1/calendar/pim/event/${eventId}`, body)) as ApiResponse;
+    const res = (await this.api.put(path, body)) as ApiResponse;
     return res.data as CalendarEvent;
   }
 

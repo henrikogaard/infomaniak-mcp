@@ -519,6 +519,76 @@ test("kdrive_download_file does not inline files with unknown size", async () =>
   }
 });
 
+test("kdrive_download_file enforces the inline limit against actual bytes", async () => {
+  const server = createRecordingServer();
+  const content = Buffer.from("metadata understated this payload");
+
+  registerKDriveTools(server, {
+    async getFileMetadata() {
+      return { id: 8, name: "report.txt", type: "file", size: 4 };
+    },
+    async downloadFile() {
+      return content.toString("base64");
+    },
+  });
+
+  const result = await server.tools.get("kdrive_download_file").callback({
+    file_id: 8,
+    include_base64: true,
+    max_inline_bytes: 8,
+  });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /actual file size is 33 bytes/i);
+  assert.equal(result.structuredContent, undefined);
+
+  for (const options of [{ max_inline_bytes: 8 }, { include_base64: false }]) {
+    const saved = await server.tools.get("kdrive_download_file").callback({ file_id: 8, ...options });
+    const { filePath, size, contentBase64 } = saved.structuredContent;
+    assert.ok(filePath);
+    try {
+      assert.equal(size, content.length);
+      assert.equal(contentBase64, undefined);
+      assert.deepEqual(readFileSync(filePath), content);
+    } finally {
+      rmSync(filePath, { force: true });
+    }
+  }
+});
+
+test("kdrive_share_access requires external-send confirmation in strict mode", async () => {
+  const server = createRecordingServer();
+  const calls = [];
+  registerKDriveTools(
+    server,
+    {
+      async shareAccess(...args) {
+        calls.push(args);
+        return { invited: true };
+      },
+    },
+    { strictExternalSend: true }
+  );
+
+  const tool = server.tools.get("kdrive_share_access");
+  const rejected = await tool.callback({
+    file_id: 42,
+    emails: ["ada@example.com"],
+    right: "read",
+  });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.content[0].text, /confirmation/i);
+  assert.equal(calls.length, 0);
+
+  const accepted = await tool.callback({
+    file_id: 42,
+    emails: ["ada@example.com"],
+    right: "read",
+    confirmation: "SHARE KDRIVE ACCESS TO ada@example.com",
+  });
+  assert.equal(accepted.isError, undefined);
+  assert.equal(calls.length, 1);
+});
+
 test("destructive non-mail tools require exact confirmation phrases", async () => {
   const server = createRecordingServer();
   const calls = [];

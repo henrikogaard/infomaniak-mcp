@@ -226,6 +226,33 @@ test("mail_send can require exact external-send confirmation", async () => {
   assert.equal(sent.length, 1);
 });
 
+test("mail recipient schemas reject address-list injection", () => {
+  const server = createRecordingServer();
+  registerMailTools(server, {
+    async listFolders() { return []; },
+    async listMessages() { return { messages: [], total: 0 }; },
+    async readMessage() { throw new Error("not used"); },
+    async downloadAttachment() { throw new Error("not used"); },
+    async searchMessages() { return []; },
+    async sendMessage() { return { messageId: "sent" }; },
+    async moveMessage() {},
+    async deleteMessage() {},
+    async flagMessage() {},
+  });
+
+  const schema = server.tools.get("mail_send").config.inputSchema;
+  assert.equal(schema.to.safeParse(["ada@example.com"]).success, true);
+  assert.equal(schema.to.safeParse([]).success, true); // Allow BCC-only messages.
+  assert.equal(
+    schema.to.safeParse(["ada@example.com, sam@example.com"]).success,
+    false
+  );
+  assert.equal(
+    schema.cc.safeParse(["Ada <ada@example.com>"]).success,
+    false
+  );
+});
+
 test("mail draft and folder tools expose safe contracts", async () => {
   const server = createRecordingServer();
   const calls = [];

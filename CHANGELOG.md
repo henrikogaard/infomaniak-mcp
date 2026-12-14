@@ -8,11 +8,17 @@
 - Docs: install instructions now use `npm ci` from the lock file and a pinned package version
 - HTTP: transient retries now apply only to idempotent methods by default; POST and other non-idempotent methods retry only when the caller opts in
 - Calendar/kMeet: creating events or scheduled rooms with attendees uses the same external-send confirmation as `mail_send`
+- kDrive: access invitations now use strict external-send confirmation, and inline downloads enforce the configured limit against actual bytes rather than metadata alone
+- Runtime: Node.js 20.19.0 or newer is required by the updated mail dependencies
+- Dependencies: upgraded the MCP SDK, Nodemailer, and Zod to security-fixed versions
 
 ### Fixed
 - Contacts/Tasks: contact and task write URLs are resolved against the collection and must share the configured DAV server origin
+- API: the shared Infomaniak client validates route paths and treats event, link, room and file version identifiers as single path segments
+- Contacts/Tasks: encoded dot segments and separators cannot escape a DAV collection path
 - Config: `CARDDAV_URL` and `CALDAV_URL` reject non-https URLs and URLs with embedded credentials
 - Mail: SMTP on non-465 ports now requires TLS and verifies certificates
+- Mail: send and draft recipient schemas accept only individual email addresses, preventing address-list parser ambiguity
 - kDrive: downloads with unknown size are not inlined; the size cap is enforced while reading the body, and the body read keeps a timeout
 - Chk: the expire-in-the-past delete fallback runs only when DELETE returns 404 or 405
 - Mail: message actions (move, delete, flag, mark as spam, bulk delete, spam cleanup) now send fully qualified `uid@folderId` IDs; the Mail API rejected bare UIDs with `message__uid_is_not_valid`

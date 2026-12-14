@@ -7,7 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { KDriveService } from "../services/kdrive.js";
 import { textResult, jsonResult, structuredResult } from "../tool-handler.js";
 import { defaultTempResourceRegistry, type TempResourceRegistry } from "../temp-resources.js";
-import { arrayOutputSchema, destructiveTool, mutatingTool, objectOutputSchema, readOnlyTool, registerStructuredTool, requireConfirmation, textOutputSchema } from "./register.js";
+import { arrayOutputSchema, destructiveTool, mutatingTool, objectOutputSchema, readOnlyTool, registerStructuredTool, requireConfirmation, requireExternalConfirmationForRecipients, textOutputSchema, type ToolRegistrationOptions } from "./register.js";
 
 const DEFAULT_DOWNLOAD_INLINE_LIMIT = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
@@ -27,7 +27,7 @@ const kdrivePageOutputSchema = {
   total: z.number().nullish(),
 };
 
-interface KDriveToolOptions {
+interface KDriveToolOptions extends ToolRegistrationOptions {
   tempResources?: TempResourceRegistry;
 }
 
@@ -131,9 +131,14 @@ export function registerKDriveTools(server: McpServer, kdrive: KDriveService, op
         );
       }
       const data = await kdrive.downloadFile(file_id, { maxBytes: MAX_DOWNLOAD_BYTES });
-      const size = knownSize ?? Buffer.from(data, "base64").length;
+      const size = Buffer.byteLength(data, "base64");
+      if (include_base64 === true && size > maxInlineBytes) {
+        throw new Error(
+          `Actual file size is ${size} bytes; max_inline_bytes is ${maxInlineBytes}. Retry without include_base64 to save it as a temp file.`
+        );
+      }
       const sizeMb = size / 1024 / 1024;
-      const shouldInline = include_base64 === true || canInline;
+      const shouldInline = include_base64 !== false && canInline && size <= maxInlineBytes;
       if (shouldInline) {
         return structuredResult({
           id: file_id,
@@ -357,9 +362,16 @@ export function registerKDriveTools(server: McpServer, kdrive: KDriveService, op
       right: z.enum(["manage", "read", "write"]).describe("Access level"),
       message: z.string().optional().describe("Optional invitation message"),
       lang: z.string().min(2).max(5).optional().describe("Invitation language, such as en or fr"),
+      confirmation: z.string().optional().describe("Required when STRICT_CONFIRM_EXTERNAL_SEND is enabled. Exact phrase: SHARE KDRIVE ACCESS TO <comma-separated emails>"),
     },
     mutatingTool,
-    async ({ file_id, emails, right, message, lang }) => {
+    async ({ file_id, emails, right, message, lang, confirmation }) => {
+      requireExternalConfirmationForRecipients(
+        options,
+        confirmation,
+        emails,
+        "SHARE KDRIVE ACCESS TO"
+      );
       return jsonResult(await kdrive.shareAccess(file_id, emails, right, message, lang));
     },
     objectOutputSchema

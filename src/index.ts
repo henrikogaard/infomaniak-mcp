@@ -82,7 +82,10 @@ function mergeCommaLists(...values: Array<string | undefined>): string {
 let kdriveService: KDriveService | undefined;
 if (isServiceEnabled(toolFilter, "kdrive") && config.infomaniakToken && config.kdriveId) {
   kdriveService = new KDriveService(config);
-  registerKDriveTools(toolServer, kdriveService, { tempResources: defaultTempResourceRegistry });
+  registerKDriveTools(toolServer, kdriveService, {
+    tempResources: defaultTempResourceRegistry,
+    strictExternalSend: config.strictExternalSend,
+  });
   console.error("[infomaniak-mcp] kDrive tools enabled");
 }
 

@@ -16,7 +16,7 @@ export class InfomaniakAPI {
   constructor(private config: Config) {}
 
   async request(path: string, options: RequestInit = {}): Promise<unknown> {
-    const url = `${BASE_URL}${path}`;
+    const url = buildInfomaniakApiUrl(path);
     const method = options.method ?? "GET";
 
     // Only set Content-Type for methods with body
@@ -74,7 +74,7 @@ export class InfomaniakAPI {
     path: string,
     options: { maxBytes?: number; timeoutMs?: number } = {}
   ): Promise<Buffer> {
-    const url = `${BASE_URL}${path}`;
+    const url = buildInfomaniakApiUrl(path);
     const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -98,7 +98,7 @@ export class InfomaniakAPI {
   }
 
   async uploadRaw(path: string, body: Buffer, contentType: string): Promise<unknown> {
-    const url = `${BASE_URL}${path}`;
+    const url = buildInfomaniakApiUrl(path);
     const res = await this.http.fetch(url, {
       method: "POST",
       headers: {
@@ -116,4 +116,46 @@ export class InfomaniakAPI {
     }
     return res.text();
   }
+}
+
+// Validate identifiers before interpolation, while the segment boundary is known.
+export function apiPathSegment(value: string | number): string {
+  const segment = String(value);
+  if (!segment || segment === "." || segment === ".." || /[/\\?#%\x00-\x1f\x7f]/u.test(segment)) {
+    throw unsafeApiPathError();
+  }
+  return encodeURIComponent(segment);
+}
+
+export function buildInfomaniakApiUrl(path: string): string {
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    path.includes("\\") ||
+    path.includes("#")
+  ) {
+    throw unsafeApiPathError();
+  }
+
+  const queryStart = path.indexOf("?");
+  const rawPathname = queryStart === -1 ? path : path.slice(0, queryStart);
+  for (const rawSegment of rawPathname.slice(1).split("/")) {
+    try {
+      apiPathSegment(decodeURIComponent(rawSegment));
+    } catch {
+      throw unsafeApiPathError();
+    }
+  }
+
+  const resolved = new URL(path, BASE_URL);
+  if (resolved.origin !== BASE_URL || resolved.pathname !== rawPathname) {
+    throw unsafeApiPathError();
+  }
+  return resolved.href;
+}
+
+function unsafeApiPathError(): Error {
+  return new Error(
+    "Request path must be a safe Infomaniak API path without dot segments, encoded separators, or another origin.",
+  );
 }

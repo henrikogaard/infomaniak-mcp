@@ -55,6 +55,7 @@ export function assertDavCollectionUrl(collectionUrl: string, serverUrl: string,
   const server = parseHttpsUrl(serverUrl, "configured DAV server URL");
   const collection = parseHttpsUrl(collectionUrl, label);
   assertSameOrigin(collection, server, label);
+  decodeSafeDavPath(collection.pathname, label);
   return collection.href;
 }
 
@@ -69,17 +70,39 @@ function assertSameOrigin(candidate: URL, server: URL, label: string): void {
 }
 
 function assertPathIsInsideCollection(objectUrl: URL, collectionUrl: URL, label: string): void {
-  const collectionPath = collectionUrl.pathname.endsWith("/")
-    ? collectionUrl.pathname
-    : `${collectionUrl.pathname}/`;
-  const objectPath = objectUrl.pathname.endsWith("/") && objectUrl.pathname !== "/"
-    ? objectUrl.pathname
-    : objectUrl.pathname;
+  const decodedCollectionPath = decodeSafeDavPath(collectionUrl.pathname, label);
+  const collectionPath = decodedCollectionPath.endsWith("/")
+    ? decodedCollectionPath
+    : `${decodedCollectionPath}/`;
+  const objectPath = decodeSafeDavPath(objectUrl.pathname, label);
 
-  if (objectPath === collectionUrl.pathname || objectPath === collectionPath) {
+  if (objectPath === decodedCollectionPath || objectPath === collectionPath) {
     throw new Error(`${label} must point at an object inside the collection`);
   }
   if (!objectPath.startsWith(collectionPath)) {
     throw new Error(`${label} must be inside the DAV collection`);
   }
+}
+
+function decodeSafeDavPath(pathname: string, label: string): string {
+  const segments = pathname.split("/");
+  const decodedSegments = segments.map((rawSegment) => {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawSegment);
+    } catch {
+      throw new Error(`${label} must use a safe path`);
+    }
+    if (
+      /%[0-9a-f]{2}/i.test(decoded) ||
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("/") ||
+      decoded.includes("\\")
+    ) {
+      throw new Error(`${label} must use a safe path`);
+    }
+    return decoded;
+  });
+  return decodedSegments.join("/");
 }

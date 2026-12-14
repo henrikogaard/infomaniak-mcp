@@ -10,7 +10,9 @@ test("release metadata is pinned for 1.1.0", () => {
   assert.equal(packageJson.version, "1.1.0");
   assert.equal(packageLock.version, "1.1.0");
   assert.equal(packageLock.packages[""].version, "1.1.0");
-  assert.equal(packageJson.dependencies["@modelcontextprotocol/sdk"], "1.29.0");
-  assert.equal(packageLock.packages[""].dependencies["@modelcontextprotocol/sdk"], "1.29.0");
+  assert.equal(packageJson.engines.node, ">=20.19.0");
+  assert.equal(packageLock.packages[""].engines.node, ">=20.19.0");
+  assert.equal(packageJson.dependencies["@modelcontextprotocol/sdk"], "1.32.2");
+  assert.equal(packageLock.packages[""].dependencies["@modelcontextprotocol/sdk"], "1.32.2");
   assert.match(indexSource, /version:\s*"1\.1\.0"/);
 });

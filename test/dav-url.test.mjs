@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { assertHttpsUrlWithoutCredentials, resolveDavObjectUrl } from "../dist/dav-url.js";
+import { assertDavCollectionUrl, assertHttpsUrlWithoutCredentials, resolveDavObjectUrl } from "../dist/dav-url.js";
 
 const server = "https://sync.example.test";
 const collection = "https://sync.example.test/addressbooks/contacts/";
@@ -47,4 +47,23 @@ test("resolveDavObjectUrl rejects objects outside the collection", () => {
     ),
     /inside the DAV collection/
   );
+});
+
+test("DAV accepts normal escapes and rejects ambiguous collection names", () => {
+  assert.equal(resolveDavObjectUrl("a%20b.vcf", collection, server), collection + "a%20b.vcf");
+  assert.throws(() => assertDavCollectionUrl(collection + "a%2Fb/", server), /safe path/);
+});
+
+test("resolveDavObjectUrl rejects encoded collection traversal", () => {
+  for (const objectUrl of [
+    "%2F..%2Fother%2Fada.vcf",
+    "%252e%252e/other/ada.vcf",
+    "%255c..%255cother%255cada.vcf",
+  ]) {
+    assert.throws(
+      () => resolveDavObjectUrl(objectUrl, collection, server, "Contact URL"),
+      /safe path|inside the DAV collection/,
+      objectUrl
+    );
+  }
 });

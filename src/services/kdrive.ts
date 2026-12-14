@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { InfomaniakAPI } from "./infomaniak-api.js";
+import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
 
 interface ApiResponse<T = unknown> {
   data?: T;
@@ -246,7 +246,7 @@ export class KDriveService {
 
   async restoreVersion(fileId: number, versionId: number | string): Promise<unknown> {
     const res = (await this.api.post(
-      `/3/drive/${this.driveId}/files/${fileId}/versions/${versionId}/restore`,
+      `/3/drive/${this.driveId}/files/${fileId}/versions/${apiPathSegment(versionId)}/restore`,
       {}
     )) as ApiResponse;
     return res.data;
@@ -259,7 +259,7 @@ export class KDriveService {
     name?: string
   ): Promise<unknown> {
     const res = (await this.api.post(
-      `/3/drive/${this.driveId}/files/${fileId}/versions/${versionId}/restore/${destinationDirectoryId}`,
+      `/3/drive/${this.driveId}/files/${fileId}/versions/${apiPathSegment(versionId)}/restore/${destinationDirectoryId}`,
       name ? { name } : {}
     )) as ApiResponse;
     return res.data;
