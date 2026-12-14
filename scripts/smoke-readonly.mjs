@@ -1,17 +1,15 @@
 #!/usr/bin/env node
 
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadDotenv } from "dotenv";
+import { packageVersion } from "./runtime.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema, ListPromptsResultSchema, ListResourceTemplatesResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const scriptDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
-loadDotenv({ path: resolve(repoRoot, ".env"), override: false });
 
 const codexServerName = process.env.SMOKE_CODEX_SERVER ?? "";
 const codexConfig = codexServerName ? readCodexMcpConfig(codexServerName) : null;
@@ -19,9 +17,6 @@ const serverCommand = process.env.MCP_SERVER_COMMAND ?? codexConfig?.command ?? 
 const serverArgs = process.env.MCP_SERVER_ARGS
   ? JSON.parse(process.env.MCP_SERVER_ARGS)
   : codexConfig?.args ?? [resolve(repoRoot, "dist/index.js")];
-
-const smokeSelfEmail = process.env.SMOKE_SELF_EMAIL ?? "henrik@ogard.no";
-const sendSelfEmail = ["1", "true", "yes", "on"].includes((process.env.SMOKE_SEND_SELF ?? "").toLowerCase());
 
 const envKeys = [
   "INFOMANIAK_TOKEN",
@@ -58,6 +53,7 @@ const serverEnv = {
   HOME: process.env.HOME,
   ...filterEnv(codexConfig?.env ?? {}),
   ...filterEnv(Object.fromEntries(envKeys.map((key) => [key, process.env[key] ?? ""]))),
+  INFOMANIAK_READONLY: "1",
 };
 
 const results = [];
@@ -280,10 +276,6 @@ function validateReadOnlyToolMetadata(toolsByName) {
 }
 
 async function main() {
-  if (sendSelfEmail && smokeSelfEmail !== "henrik@ogard.no") {
-    throw new Error("Refusing to send smoke email: SMOKE_SELF_EMAIL must be henrik@ogard.no");
-  }
-
   const stderrChunks = [];
   const transport = new StdioClientTransport({
     command: serverCommand,
@@ -295,7 +287,7 @@ async function main() {
 
   const client = new Client({
     name: "infomaniak-readonly-smoke",
-    version: "1.1.0",
+    version: packageVersion,
   });
   client.onerror = (error) => {
     stderrChunks.push(`\n[client-error] ${summarizeError(error)}`);
@@ -486,18 +478,6 @@ async function main() {
           };
         }, { optional: true });
       }
-
-      if (sendSelfEmail && hasTool(availableTools, "mail_send")) {
-        await runCheck("mail_send(self)", async () => {
-          const subject = `infomaniak-mcp smoke ${new Date().toISOString()} ${randomUUID().slice(0, 8)}`;
-          const text = parseTextContent(await callTool(client, "mail_send", {
-            to: [smokeSelfEmail],
-            subject,
-            text: `This is a permitted MCP smoke test email sent to ${smokeSelfEmail}.`,
-          }));
-          return { sentTo: smokeSelfEmail, messageIdPresent: text.includes("Message-ID:") || text.includes("Email sent") };
-        }, { timeoutMs: 45000 });
-      }
     }
 
     if (hasTool(availableTools, "contacts_list_address_books")) {
@@ -568,7 +548,6 @@ async function main() {
       command: serverCommand,
       args: serverArgs,
       codexServer: codexServerName || null,
-      sendSelfEmail,
       total: results.length,
       passed: results.filter((entry) => entry.status === "passed").length,
       failed: results.filter((entry) => entry.status === "failed").length,

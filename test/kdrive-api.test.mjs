@@ -41,6 +41,15 @@ function jsonResponse(body, ok = true, status = 200) {
   };
 }
 
+test("KDriveService reads file metadata from v3", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(String(url), "https://api.infomaniak.com/3/drive/42/files/123");
+    return jsonResponse({ result: "success", data: { id: 123, name: "notes.txt" } });
+  });
+  const file = await new KDriveService(makeConfig()).getFileMetadata(123);
+  assert.equal(file.name, "notes.txt");
+});
+
 test("KDriveService manages share links through the documented API", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

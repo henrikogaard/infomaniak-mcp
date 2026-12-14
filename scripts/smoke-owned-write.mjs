@@ -4,14 +4,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadDotenv } from "dotenv";
+import { packageVersion, selfMailRecipient } from "./runtime.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const scriptDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
-loadDotenv({ path: resolve(repoRoot, ".env"), override: false });
 
 const codexServerName = process.env.SMOKE_CODEX_SERVER ?? "";
 const codexConfig = codexServerName ? readCodexMcpConfig(codexServerName) : null;
@@ -19,11 +18,6 @@ const serverCommand = process.env.MCP_SERVER_COMMAND ?? codexConfig?.command ?? 
 const serverArgs = process.env.MCP_SERVER_ARGS
   ? JSON.parse(process.env.MCP_SERVER_ARGS)
   : codexConfig?.args ?? [resolve(repoRoot, "dist/index.js")];
-
-const smokeSelfEmail = process.env.SMOKE_SELF_EMAIL ?? "henrik@ogard.no";
-if (smokeSelfEmail !== "henrik@ogard.no") {
-  throw new Error("Refusing to run owned write smoke: SMOKE_SELF_EMAIL must be henrik@ogard.no");
-}
 
 const marker = `MCP Smoke Owned ${new Date().toISOString()} ${randomUUID().slice(0, 8)}`;
 const envKeys = [
@@ -60,6 +54,7 @@ const serverEnv = {
   ...filterEnv(Object.fromEntries(envKeys.map((key) => [key, process.env[key] ?? ""]))),
 };
 
+const smokeSelfEmail = selfMailRecipient(serverEnv);
 const results = [];
 const cleanupResults = [];
 const created = {
@@ -240,7 +235,7 @@ async function main() {
 
   const client = new Client({
     name: "infomaniak-owned-write-smoke",
-    version: "1.1.0",
+    version: packageVersion,
   });
   client.onerror = (error) => {
     stderrChunks.push(`\n[client-error] ${summarizeError(error)}`);
@@ -417,11 +412,12 @@ async function main() {
       });
     }
 
-    if (hasTool(availableTools, "mail_send")) {
+    if (smokeSelfEmail && hasTool(availableTools, "mail_send")) {
       await runCheck("Mail send self and delete owned message copies", async () => {
         const subject = `${marker} mail`;
         await callTool(client, "mail_send", {
           to: [smokeSelfEmail],
+          confirmation: `SEND MAIL TO ${smokeSelfEmail}`,
           subject,
           text: `Owned write smoke email for ${smokeSelfEmail}. Subject marker: ${subject}`,
         });

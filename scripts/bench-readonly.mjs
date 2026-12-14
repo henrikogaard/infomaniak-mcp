@@ -4,14 +4,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadDotenv } from "dotenv";
+import { packageVersion } from "./runtime.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const scriptDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
-loadDotenv({ path: resolve(repoRoot, ".env"), override: false });
 
 const codexServerName = process.env.BENCH_CODEX_SERVER ?? process.env.SMOKE_CODEX_SERVER ?? "";
 const codexConfig = codexServerName ? readCodexMcpConfig(codexServerName) : null;
@@ -59,6 +58,7 @@ const serverEnv = {
   HOME: process.env.HOME,
   ...filterEnv(codexConfig?.env ?? {}),
   ...filterEnv(Object.fromEntries(envKeys.map((key) => [key, process.env[key] ?? ""]))),
+  INFOMANIAK_READONLY: "1",
 };
 
 function filterEnv(env) {
@@ -208,7 +208,7 @@ async function main() {
 
   const client = new Client({
     name: "infomaniak-readonly-bench",
-    version: "1.1.0",
+    version: packageVersion,
   });
   client.onerror = (error) => {
     stderrChunks.push(`\n[client-error] ${summarizeError(error)}`);

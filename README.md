@@ -2,7 +2,7 @@
 
 A unified [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that gives AI agents full access to your Infomaniak kSuite ecosystem. One server, one config — stable tools for kDrive, Calendar, Mail, Contacts, kChat, kMeet, Chk, and kPaste, plus optional AI tools and experimental Swiss Transfer support.
 
-All data stays on Swiss infrastructure. Your credentials never leave your machine.
+The MCP server runs locally and connects to the services you configure. Your MCP client receives tool results, which can contain private data.
 
 ## User vs Admin Scope
 
@@ -12,16 +12,24 @@ For tenant/account administration, use the admin-focused companion repo: [`infom
 
 The split is intentional. If a workflow changes settings for other users, domains, hosting, organization-wide mail security, or account-level governance, it belongs in `infomaniak-admin-mcp`, not this user MCP.
 
-## 1.1 Release Status
+## Version 2.0.0
 
-`@henrikogard/infomaniak-mcp` is versioned as `1.1.0` and the default advertised surface is the stable, user-scoped MCP server. Experimental Swiss Transfer tools are hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
+This branch targets `2.0.0`. Check `npm view @henrikogard/infomaniak-mcp version` for the current npm release. Until publication, use the source build below. Swiss Transfer remains experimental and hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
+
+### Upgrading from 1.x
+
+- Use Node.js 22.9.0 or newer. Rebuild from a clean install with `npm ci` and `npm run build`.
+- Configure credentials through your MCP client or set `INFOMANIAK_ENV_FILE` explicitly. The server and verification scripts no longer load a nearby `.env` automatically.
+- External sends require exact confirmation by default, including mail, kDrive sharing, invitations, kChat messages and Swiss Transfer. Review any automation that sends content. A client can supply the phrase, so require a separate human review in your client when needed.
+- Use HTTPS DAV endpoints, individual email addresses and a TLS-capable SMTP service. Check the [changelog](./CHANGELOG.md) for changed retry and download behavior.
+- For [kDrive directory pages](https://developer.infomaniak.com/docs/api/get/3/drive/%7Bdrive_id%7D/files/%7Bfile_id%7D/files), use a limit of 5–1000. The file type and creation date can be null.
 
 Launch-readiness docs:
 
 | Document | Purpose |
 |----------|---------|
 | [Architecture](./docs/ARCHITECTURE.md) | Runtime topology, startup flow, tool-call lifecycle, mail routing, safety, and resource-link design |
-| [1.0 Release Checklist](./docs/RELEASE_1_0.md) | Release scope, verification commands, smoke-test levels, known caveats, and publish checklist |
+| [Release checklist](./docs/RELEASE.md) | Release scope, verification commands, smoke-test levels, known caveats, and publish checklist |
 | [Swiss Transfer Experimental Notes](./docs/SWISSTRANSFER_EXPERIMENTAL.md) | Details for the opt-in Swiss Transfer flow |
 
 ## Services
@@ -239,20 +247,20 @@ If an expected tool is missing, check the credential block used by your MCP clie
 
 ## Quick Start
 
-Node.js 20.19.0 or newer is required.
+Node.js 22.9.0 or newer is required.
 
 ### 1. Install
 
-If you just want to use the MCP server, install or run the published package:
+After publication, run the pinned package with the following command.
 
 ```bash
-npx -y @henrikogard/infomaniak-mcp@1.1.0
+npx -y @henrikogard/infomaniak-mcp@2.0.0
 ```
 
 Or install it globally:
 
 ```bash
-npm install -g @henrikogard/infomaniak-mcp@1.1.0
+npm install -g @henrikogard/infomaniak-mcp@2.0.0
 mcp-server-infomaniak
 ```
 
@@ -419,18 +427,16 @@ npm run verify:mcp
 npm run verify:release
 npm run smoke:readonly
 npm run bench:readonly
-npm run smoke:write-owned
-npm run smoke:live
 ```
 
-`npm run verify:release` runs the local release gate: `npm test`, `git diff --check`, and `npm pack --dry-run`. Set `VERIFY_RELEASE_MCP=1` to include `npm run verify:mcp`; set `VERIFY_RELEASE_SMOKE=1` to include `npm run smoke:readonly`.
+`npm run verify:release` runs type checking, tests, `git diff --check` and a package dry run. Set `VERIFY_RELEASE_MCP=1` for MCP verification and `VERIFY_RELEASE_SMOKE=1` for the read-only smoke. CI also runs `node test/verify-package.mjs` to install and audit the tarball in a temporary project and verify its MCP version and help tool.
 
 What to expect from the read-only smoke:
 - starts the MCP server over stdio and calls tools through the MCP protocol
 - loads normal environment variables, or set `SMOKE_CODEX_SERVER=infomaniak` to reuse `~/.codex/config.toml`
 - checks tool annotations, output schemas, workflow tool discovery, workflow prompt discovery, and temp-file resource template discovery without mutating data
 - exercises no-delete checks for kDrive, Calendar, Mail API including `mail_query`, Contacts, Tasks, Chk, and optional AI/kChat when configured
-- set `SMOKE_SEND_SELF=1 SMOKE_SELF_EMAIL=henrik@ogard.no` to send exactly one plain test email to yourself
+- forces read-only mode and never sends mail
 
 What to expect from the read-only benchmark:
 - starts the MCP server over stdio and runs timing probes only against available read tools
@@ -438,17 +444,20 @@ What to expect from the read-only benchmark:
 - use `BENCH_ITERATIONS=10 npm run bench:readonly` for a steadier local comparison
 - use `BENCH_CODEX_SERVER=infomaniak npm run bench:readonly` to benchmark the same command/env block Codex uses
 
-What to expect from the owned write smoke:
-- creates only clearly named `MCP Smoke Owned ...` test data, then edits and deletes only the IDs/URLs it created during the same run
-- covers owned write paths for kDrive, Calendar, Tasks, Contacts, Chk, and one self-email to `henrik@ogard.no`
-- refuses to send mail anywhere except `henrik@ogard.no`
+### Optional live writes
 
-What to expect from the full live smoke:
+Both commands below change real provider data. Use a dedicated test account. Self-mail is off by default. Set `SMOKE_SEND_SELF=1` only with your own single `MAIL_USER` address.
+
+`npm run smoke:write-owned`
+- creates only clearly named `MCP Smoke Owned ...` test data, then edits and deletes only the IDs/URLs it created during the same run
+- covers owned write paths for kDrive, Calendar, Tasks, Contacts and Chk
+
+`npm run smoke:live`
 - enabled services are exercised against your real credentials
 - it creates temporary artifacts and then deletes/moves cleanup targets, so use `smoke:readonly` when you want a no-delete test run
 - AI checks are skipped if `AI_PRODUCT_ID` is not configured
 - SwissTransfer checks are skipped unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set
-- the "sent copy" mail verification can be flaky if your Sent folder updates slowly
+- the mail check waits for the matching Sent copy and moves it to Trash. It leaves any delivered Inbox copy in place. Slow Sent folder updates can cause a timeout.
 
 ---
 
@@ -462,7 +471,7 @@ Requires: `INFOMANIAK_TOKEN` + `KDRIVE_ID`
 |------|-------------|
 | `kdrive_search` | Search files by name or content |
 | `kdrive_list_files` | List files and folders in a directory |
-| `kdrive_list_files_page` | List one cursor-style page of files and folders without changing the legacy array-returning list tool |
+| `kdrive_list_files_page` | List one cursor page of files and folders with a limit of 5–1000 (default 100) |
 | `kdrive_get_file` | Get metadata for a specific file |
 | `kdrive_download_file` | Download file content; large files return a temp-file `resource_link`, small files can inline base64 |
 | `kdrive_upload_file` | Upload a file (base64 content) |
@@ -922,7 +931,7 @@ Registered only when the backing service is also registered. These are read-only
 ```
 → kdrive_download_file (get the document)
 → ai_chat (system: "Summarize in French", user: document content)
-→ All processing stays in Swiss data centers
+→ The selected prompt is sent to Euria for processing
 ```
 
 **"Transcribe the voicemail I just received"**
@@ -1107,11 +1116,10 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the detailed startup, dis
 
 ## Security & Privacy
 
-- **Local execution**: The server runs on your machine. No remote hosting, no cloud deployment needed.
-- **Credentials stay local**: Environment variables are read at startup, never transmitted beyond the target APIs.
-- **Zero-knowledge (kPaste)**: Content is AES-256-GCM encrypted/decrypted locally. The server never sees plaintext during creation. For reads, the decryption key comes from the URL fragment and is never sent back to kPaste.
-- **Swiss data sovereignty**: All Infomaniak services (including Euria AI) process data exclusively in Swiss data centers, compliant with Swiss Federal Data Protection Act (nFADP).
-- **No telemetry**: This server sends no analytics or usage data anywhere.
+- The server runs as a local stdio process. Authentication goes to the configured services. Tool inputs may include message text, files and recipient addresses.
+- Your MCP client can forward tool results to its model provider. Check the client’s data settings before working with private content.
+- Large downloads and attachments may be saved as temporary files. Protect access to that directory and any audit logs you enable.
+- kPaste encryption and decryption run locally. The server handles plaintext, and the MCP client can see the returned URL including its key fragment. Treat that link as sensitive.
 
 ---
 

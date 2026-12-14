@@ -36,6 +36,14 @@ function createRecordingServer() {
   };
 }
 
+test("kDrive folder listing accepts the API's page size range", () => {
+  const server = createRecordingServer();
+  registerAllNonMailTools(server);
+  const { limit } = server.tools.get("kdrive_list_files_page").config.inputSchema;
+  for (const size of [5, 1000]) assert.equal(limit.parse(size), size);
+  for (const size of [4, 1001]) assert.equal(limit.safeParse(size).success, false);
+});
+
 function registerAllNonMailTools(server) {
   registerAITools(server, {
     async listModels() {},
@@ -322,9 +330,9 @@ test("read-heavy non-mail tools expose read-only annotations and output schemas"
   const contactResult = await server.tools.get("contacts_get").callback({ contact_url: "carddav://contact" });
   assert.equal(contactResult._meta?.["infomaniak/untrustedContent"]?.source, "contacts");
 
-  const pageResult = await server.tools.get("kdrive_list_files_page").callback({ folder_id: 1, limit: 2 });
-  assert.equal(pageResult.structuredContent.items.length, 2);
-  assert.equal(pageResult.structuredContent.nextCursor, "2");
+  const pageResult = await server.tools.get("kdrive_list_files_page").callback({ folder_id: 1, limit: 5 });
+  assert.equal(pageResult.structuredContent.items.length, 3);
+  assert.equal(pageResult.structuredContent.nextCursor, undefined);
 });
 
 test("page-oriented read tools return opaque cursors without changing legacy arrays", async () => {
@@ -337,6 +345,9 @@ test("page-oriented read tools return opaque cursors without changing legacy arr
         { id: 1, name: "A", type: "file" },
         { id: 2, name: "B", type: "file" },
         { id: 3, name: "C", type: "file" },
+        { id: 4, name: "D", type: "file" },
+        { id: 5, name: "E", type: "file" },
+        { id: 6, name: "F", type: "file" },
       ];
     },
     async getFileMetadata() {},
@@ -376,12 +387,12 @@ test("page-oriented read tools return opaque cursors without changing legacy arr
     async deleteShortUrl() {},
   });
 
-  const kdrive = await server.tools.get("kdrive_list_files_page").callback({ limit: 2 });
-  assert.deepEqual(kdrive.structuredContent.items.map((item) => item.name), ["A", "B"]);
-  assert.equal(kdrive.structuredContent.nextCursor, "2");
+  const kdrive = await server.tools.get("kdrive_list_files_page").callback({ limit: 5 });
+  assert.deepEqual(kdrive.structuredContent.items.map((item) => item.name), ["A", "B", "C", "D", "E"]);
+  assert.equal(kdrive.structuredContent.nextCursor, "5");
 
-  const kdriveNext = await server.tools.get("kdrive_list_files_page").callback({ limit: 2, cursor: kdrive.structuredContent.nextCursor });
-  assert.deepEqual(kdriveNext.structuredContent.items.map((item) => item.name), ["C"]);
+  const kdriveNext = await server.tools.get("kdrive_list_files_page").callback({ limit: 5, cursor: kdrive.structuredContent.nextCursor });
+  assert.deepEqual(kdriveNext.structuredContent.items.map((item) => item.name), ["F"]);
   assert.equal(kdriveNext.structuredContent.nextCursor, undefined);
 
   const chk = await server.tools.get("chk_list_short_urls_page").callback({ limit: 2 });
@@ -389,20 +400,20 @@ test("page-oriented read tools return opaque cursors without changing legacy arr
   assert.equal(chk.structuredContent.nextCursor, "2");
 });
 
-test("kDrive page output accepts a null cursor at the MCP wire boundary", async () => {
+test("kDrive page output accepts nullable file metadata and cursor at the MCP wire boundary", async () => {
   const server = createRecordingServer();
 
   registerKDriveTools(server, {
     async listFilesPage() {
       return {
-        items: [{ id: 1, name: "A", type: "file" }],
+        items: [{ id: 1, name: "A", type: null, created_at: null }],
         hasMore: false,
         responseAt: 123,
       };
     },
   });
 
-  const result = await server.tools.get("kdrive_list_files_page").callback({ limit: 1 });
+  const result = await server.tools.get("kdrive_list_files_page").callback({ limit: 5 });
   const outputSchema = z.object(server.tools.get("kdrive_list_files_page").config.outputSchema);
   const wirePayload = { ...result.structuredContent, nextCursor: null };
 

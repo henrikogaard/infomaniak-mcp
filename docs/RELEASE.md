@@ -1,10 +1,10 @@
-# 1.0 Release Checklist
+# 2.0 Release Checklist
 
 This checklist is for launching `@henrikogard/infomaniak-mcp` as the stable user-scoped Infomaniak kSuite MCP server.
 
 ## Release Scope
 
-Version `1.0.0` is the user productivity MCP. It includes:
+Version `2.0.0` is the user productivity MCP. It includes:
 
 - kDrive file operations, share links, versions, trash restore, comments, recents, activity, page tools, and resource-link downloads.
 - Calendar event CRUD with attendees, recurrence rules, and reminder offsets.
@@ -42,7 +42,7 @@ git diff --check
 
 Expected:
 
-- Node.js is at least 18.
+- Node.js is at least 22.9.0.
 - TypeScript builds with no errors.
 - The test suite passes.
 - `git diff --check` reports no whitespace issues.
@@ -73,7 +73,7 @@ SMOKE_CODEX_SERVER=infomaniak npm run smoke:readonly
 This is the safest live check. It:
 
 - exercises MCP over stdio,
-- validates read-only and destructive metadata,
+- checks read-only tool metadata,
 - validates output schemas,
 - checks workflow prompt discovery,
 - checks temp-resource template discovery,
@@ -90,7 +90,7 @@ npm run smoke:write-owned
 
 This is still designed to be contained, but it mutates real services. It creates clearly named `MCP Smoke Owned ...` artifacts and deletes only artifacts it created during the same run.
 
-Use this only when you are comfortable with a live write test.
+The two write scripts skip self-mail by default. Only use `SMOKE_SEND_SELF=1` with your own single `MAIL_USER` address. Both scripts can modify provider data even if self-mail is disabled.
 
 ## Full Live Smoke
 
@@ -129,6 +129,7 @@ VERIFY_RELEASE_SMOKE=1 npm run verify:release
 
 Default `verify:release` runs:
 
+- `npm run typecheck`
 - `npm test`
 - `git diff --check`
 - `npm pack --dry-run`
@@ -144,7 +145,7 @@ npm pack --dry-run
 The package should include:
 
 - `dist`
-- `README.md`
+- `README.md` and `CHANGELOG.md`
 - `LICENSE`
 - `docs`
 - `scripts`
@@ -155,9 +156,10 @@ It should not include local `.env` files, test mail payloads, private temp files
 
 ```bash
 npm audit --omit=dev
+node test/verify-package.mjs
 ```
 
-Expected: zero production vulnerabilities.
+Both the repository and a fresh tarball installation should pass the production audit. Check that the installed CLI advertises the expected version and answers `infomaniak_help` without credentials.
 
 Before publishing, also manually check:
 
@@ -181,7 +183,7 @@ npm view @henrikogard/infomaniak-mcp bin
 npm view @henrikogard/infomaniak-mcp repository.url
 ```
 
-## Known 1.0 Caveats
+## Known caveats
 
 - Swiss Transfer remains experimental and disabled by default.
 - Some Infomaniak endpoints are inferred from observed or official-app behavior and need ongoing live verification.

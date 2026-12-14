@@ -1,17 +1,15 @@
 #!/usr/bin/env node
 
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadDotenv } from "dotenv";
+import { packageVersion, selfMailRecipient } from "./runtime.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const scriptDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
-loadDotenv({ path: resolve(repoRoot, ".env"), override: false });
 
 const serverPath = process.env.MCP_SERVER_PATH ?? resolve(repoRoot, "dist/index.js");
 const mode = process.env.SMOKE_MODE ?? "full";
@@ -50,6 +48,8 @@ const serverEnv = Object.fromEntries(
   Object.entries(rawServerEnv).filter(([, value]) => value !== "")
 );
 
+if (mode !== "full") serverEnv.INFOMANIAK_READONLY = "1";
+const smokeSelfEmail = mode === "full" ? selfMailRecipient(serverEnv) : undefined;
 const swissTransferEnabled = ["1", "true", "yes", "on"].includes(
   (process.env.ENABLE_EXPERIMENTAL_SWISSTRANSFER ?? "").trim().toLowerCase()
 );
@@ -78,7 +78,6 @@ const expectedTools = [
   "mail_search",
   "mail_send",
   "mail_move",
-  "mail_delete",
   "mail_flag",
   "contacts_list_address_books",
   "contacts_list",
@@ -153,7 +152,7 @@ async function createClient() {
 
   const client = new Client({
     name: "infomaniak-live-smoke",
-    version: "1.1.0",
+    version: packageVersion,
   });
 
   client.onerror = (error) => {
@@ -407,10 +406,11 @@ async function main() {
       });
     }
 
-    if (mode === "full") {
+    if (smokeSelfEmail) {
       await runCheck("mail_send", async () => {
         const text = parseTextContent(await callTool(client, "mail_send", {
-          to: [serverEnv.MAIL_USER],
+          to: [smokeSelfEmail],
+          confirmation: `SEND MAIL TO ${smokeSelfEmail}`,
           subject: temp.mailSubject,
           text: `Smoke test message ${temp.mailSubject}`,
           attachments: [
@@ -422,7 +422,7 @@ async function main() {
           ],
         }));
         return text;
-      }, { cleanup: "move to Trash then delete" });
+      }, { cleanup: "move the matching Sent copy to Trash" });
 
       const delivered = await runCheck("mail_search(sent copy)", async () => {
         for (let attempt = 1; attempt <= 12; attempt += 1) {
@@ -481,17 +481,9 @@ async function main() {
             uid: temp.mailUid,
             destination: "Trash",
           }));
-          temp.mailFolder = "Trash";
+          // Message UIDs are folder-specific. Never reuse the Sent UID in Trash.
           return text;
-        }, { cleanup: "delete from Trash" });
-
-        await runCheck("mail_delete", async () => {
-          const text = parseTextContent(await callTool(client, "mail_delete", {
-            folder: temp.mailFolder,
-            uid: temp.mailUid,
-          }));
-          return text;
-        });
+        }, { cleanup: "moved to Trash" });
       }
     }
 
@@ -508,7 +500,7 @@ async function main() {
     });
 
     await runCheck("contacts_search", async () => {
-      const query = contacts?.sample?.[0]?.displayName?.split(" ")[0] ?? "Henrik";
+      const query = contacts?.sample?.[0]?.displayName?.split(" ")[0] ?? "Smoke";
       const data = parseJsonContent(await callTool(client, "contacts_search", {
         query,
         ...(addressBookUrl ? { address_book_url: addressBookUrl } : {}),
@@ -581,10 +573,12 @@ async function main() {
       }
     }
 
-    await runCheck("kmeet_create_room", async () => {
-      const data = parseJsonContent(await callTool(client, "kmeet_create_room", { name: `smoke-${randomUUID().slice(0, 8)}` }));
-      return data;
-    });
+    if (mode === "full") {
+      await runCheck("kmeet_create_room", async () => {
+        const data = parseJsonContent(await callTool(client, "kmeet_create_room", { name: `smoke-${randomUUID().slice(0, 8)}` }));
+        return data;
+      });
+    }
 
     if (mode === "full" && calendar) {
       const kmeetTitle = `MCP kMeet ${randomUUID().slice(0, 8)}`;
@@ -640,10 +634,23 @@ async function main() {
         });
 
         await runCheck("ai_transcribe", async () => {
-          const wavBase64 = readFileSync(resolve(repoRoot, "scripts", "smoke-silence.wav")).toString("base64");
+          // One second of 16 kHz mono PCM silence, generated without a local recording.
+          const wav = Buffer.alloc(44 + 32000);
+          wav.write("RIFF");
+          wav.writeUInt32LE(wav.length - 8, 4);
+          wav.write("WAVEfmt ", 8);
+          wav.writeUInt32LE(16, 16);
+          wav.writeUInt16LE(1, 20);
+          wav.writeUInt16LE(1, 22);
+          wav.writeUInt32LE(16000, 24);
+          wav.writeUInt32LE(32000, 28);
+          wav.writeUInt16LE(2, 32);
+          wav.writeUInt16LE(16, 34);
+          wav.write("data", 36);
+          wav.writeUInt32LE(wav.length - 44, 40);
           const text = parseTextContent(await callTool(client, "ai_transcribe", {
             filename: "smoke-silence.wav",
-            audio_base64: wavBase64,
+            audio_base64: wav.toString("base64"),
           }));
           return text;
         }, { optional: true });
@@ -658,19 +665,22 @@ async function main() {
       });
     }
 
-    await runCheck("kpaste_create", async () => {
-      const text = parseTextContent(await callTool(client, "kpaste_create", {
-        content: `Smoke test ${temp.mailSubject}`,
-        expiration: "1day",
-        burn_after_reading: false,
-      }));
-      return text.split("\n").slice(0, 4).join(" ");
-    }, { cleanup: "none" });
+    if (mode === "full") {
+      await runCheck("kpaste_create", async () => {
+        const text = parseTextContent(await callTool(client, "kpaste_create", {
+          content: `Smoke test ${temp.mailSubject}`,
+          expiration: "1day",
+          burn_after_reading: false,
+        }));
+        return text.split("\n").slice(0, 4).join(" ");
+      }, { cleanup: "none" });
+    }
 
     if (mode === "full" && availableTools.has("swisstransfer_send") && swissTransferRecaptchaToken) {
       const swiss = await runCheck("swisstransfer_send", async () => {
         const payload = Buffer.from("infomaniak smoke transfer", "utf8").toString("base64");
         const data = parseJsonContent(await callTool(client, "swisstransfer_send", {
+          confirmation: "CREATE SWISS TRANSFER",
           files: [{ name: "smoke-transfer.txt", base64_content: payload }],
           recaptcha_token: swissTransferRecaptchaToken,
           message: "Temporary Swiss Transfer created by live smoke test",

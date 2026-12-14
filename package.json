@@ -1,6 +1,6 @@
 {
   "name": "@henrikogard/infomaniak-mcp",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Unified MCP server for Infomaniak kSuite — kDrive, Calendar, Tasks, Mail, Contacts, kChat, kMeet, Chk, kPaste, AI Tools, and Swiss Transfer",
   "type": "module",
   "main": "dist/index.js",
@@ -10,12 +10,14 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "docs",
     "scripts"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
+    "typecheck": "tsc --noEmit",
     "dev": "tsc --watch",
     "test": "npm run build && node --test test/*.test.mjs",
     "start": "node dist/index.js",
@@ -25,7 +27,9 @@
     "smoke:live": "node scripts/live-smoke.mjs",
     "smoke:readonly": "node scripts/smoke-readonly.mjs",
     "smoke:write-owned": "node scripts/smoke-owned-write.mjs",
-    "swisstransfer:helper": "node scripts/swisstransfer-token-helper.mjs"
+    "swisstransfer:helper": "node scripts/swisstransfer-token-helper.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run verify:release"
   },
   "keywords": [
     "mcp",
@@ -49,7 +53,7 @@
   },
   "homepage": "https://github.com/henrikogaard/infomaniak-mcp#readme",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.9.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
