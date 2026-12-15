@@ -130,6 +130,7 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
           fullday: false,
           timezone_start: "Europe/Oslo",
           timezone_end: "Europe/Oslo",
+          alarms: [{ minutesBefore: 30, action: "EMAIL", uuid: "alarm-1" }],
         }],
       });
     }
@@ -156,11 +157,25 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
 
     const createBody = JSON.parse(calls.find((call) => call.options.method === "POST" && call.url.endsWith("/1/calendar/pim/event")).options.body);
     assert.equal(createBody.rrule, "FREQ=WEEKLY;BYDAY=MO,WE,FR");
-    assert.deepEqual(createBody.reminders, [{ minutes_before: 10 }, { minutes_before: 60 }]);
+    // Infomaniak calls reminders "alarms" (minutesBefore + action); the old reminders/minutes_before were ignored.
+    assert.deepEqual(createBody.alarms, [
+      { uuid: "", type: "DISPLAY", number: 10, unit: "minute" },
+      { uuid: "", type: "DISPLAY", number: 60, unit: "minute" },
+    ]);
+    assert.equal(createBody.reminders, undefined);
 
     const updateBody = JSON.parse(calls.find((call) => call.options.method === "PUT").options.body);
     assert.equal(updateBody.rrule, "FREQ=DAILY;COUNT=5");
-    assert.deepEqual(updateBody.reminders, [{ minutes_before: 15 }]);
+    assert.deepEqual(updateBody.alarms, [{ uuid: "", type: "DISPLAY", number: 15, unit: "minute" }]);
+
+    // An update that does not mention reminders sends the current ones back, because a PUT without them removes them.
+    await calendar.updateEvent("event-1", { title: "Renamed only" });
+    // clear_reminders removes them.
+    await calendar.updateEvent("event-1", { clearReminders: true });
+    const puts = calls.filter((call) => call.options.method === "PUT").map((call) => JSON.parse(call.options.body));
+    assert.equal(puts.length, 3);
+    assert.deepEqual(puts[1].alarms, [{ uuid: "alarm-1", type: "EMAIL", number: 30, unit: "minute" }]);
+    assert.deepEqual(puts[2].alarms, []);
   } finally {
     globalThis.fetch = originalFetch;
   }
