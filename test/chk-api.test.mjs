@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { ChkService } from "../dist/services/chk.js";
+import { registerChkTools } from "../dist/tools/chk.js";
 
 function makeConfig() {
   return {
@@ -80,4 +81,79 @@ test("ChkService does not fall back to expire on unrelated DELETE failures", asy
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+async function withFetch(fake, run) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = fake;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+test("ChkService.createShortUrl reads the bare 201 answer seen live and sends no alias", async () => {
+  const calls = [];
+  const created = await withFetch(
+    async (url, options = {}) => {
+      calls.push({ url: String(url), options });
+      return jsonResponse(
+        { code: "uJKzoFn", url: "https://www.infomaniak.com", created_at: 1796679302, expiration_date: 1796682900 },
+        true,
+        201,
+      );
+    },
+    () => new ChkService(makeConfig()).createShortUrl({ url: "https://www.infomaniak.com", expiresAt: "1796682900" }),
+  );
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    url: "https://www.infomaniak.com",
+    expiration_date: 1796682900,
+  });
+  assert.equal(created.short_url, "https://chk.me/uJKzoFn");
+});
+
+test("ChkService.createShortUrl still reads the documented { result, data } answer", async () => {
+  const created = await withFetch(
+    async () =>
+      jsonResponse({ result: "success", data: { code: "abc123", url: "https://a.example", created_at: 1796679302 } }),
+    () => new ChkService(makeConfig()).createShortUrl({ url: "https://a.example" }),
+  );
+  assert.equal(created.id, "abc123");
+  assert.equal(created.short_url, "https://chk.me/abc123");
+});
+
+test("ChkService.createShortUrl explains the 404 method_not_found of an account where Chk was never opened", async () => {
+  await withFetch(
+    async () =>
+      jsonResponse({ result: "error", error: { code: "method_not_found", description: "Method not found" } }, false, 404),
+    () =>
+      assert.rejects(
+        new ChkService(makeConfig()).createShortUrl({ url: "https://www.infomaniak.com" }),
+        /until Chk has been opened once in the web app/,
+      ),
+  );
+});
+
+test("chk_create_short_url refuses a custom name instead of letting Infomaniak ignore it", async () => {
+  const tools = new Map();
+  const created = [];
+  registerChkTools(
+    { registerTool: (name, config, callback) => tools.set(name, { config, callback }) },
+    {
+      async createShortUrl(params) {
+        created.push(params);
+        return { id: "x", short_url: "https://chk.me/x", long_url: params.url };
+      },
+      async listShortUrls() {},
+      async deleteShortUrl() {},
+    },
+  );
+  const refused = await tools.get("chk_create_short_url").callback({ url: "https://a.example", custom_alias: "mine" });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /custom name/);
+  assert.equal(created.length, 0);
+  const ok = await tools.get("chk_create_short_url").callback({ url: "https://a.example" });
+  assert.notEqual(ok.isError, true);
+  assert.deepEqual(created, [{ url: "https://a.example", expiresAt: undefined }]);
 });

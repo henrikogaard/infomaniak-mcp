@@ -21,15 +21,18 @@ export function registerChkTools(server: McpServer, chk: ChkService) {
   registerStructuredTool(
     server,
     "chk_create_short_url",
-    "Create a short URL using Infomaniak Chk. Returns the short URL and optionally a QR code.",
+    "Create a short URL (chk.me/<code>) using Infomaniak Chk. Infomaniak picks the code; a custom name is not possible through its API.",
     {
       url: z.string().describe("The long URL to shorten"),
-      custom_alias: z.string().optional().describe("Custom alias for the short URL"),
+      custom_alias: z.string().optional().describe("Not supported: Infomaniak's API ignores a custom name and picks a random code, so a call with one is refused"),
       expires_at: z.string().optional().describe("Expiration date (ISO 8601)"),
     },
     mutatingTool,
     async ({ url, custom_alias, expires_at }) => {
-      const result = await chk.createShortUrl({ url, customAlias: custom_alias, expiresAt: expires_at });
+      if (custom_alias) {
+        throw new Error("Chk cannot use a custom name: Infomaniak's API ignores it and picks a random code. Nothing was created; call again without custom_alias.");
+      }
+      const result = await chk.createShortUrl({ url, expiresAt: expires_at });
       return jsonResult(result);
     },
     objectOutputSchema
