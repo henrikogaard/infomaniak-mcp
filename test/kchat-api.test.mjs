@@ -209,7 +209,7 @@ test("KChatService uploads files, attaches them to posts, and searches team post
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
     calls.push({ url, options });
-    if (url.includes("/api/v4/files?")) {
+    if (url.endsWith("/api/v4/files")) {
       return jsonResponse({ file_infos: [{ id: "file-1", name: "note.txt" }] });
     }
     if (url.endsWith("/api/v4/teams/name/acme")) {
@@ -229,10 +229,17 @@ test("KChatService uploads files, attaches them to posts, and searches team post
   assert.equal(upload.file_infos[0].id, "file-1");
   assert.deepEqual(post.file_ids, ["file-1"]);
   assert.deepEqual(search.order, ["post-1"]);
-  assert.equal(calls[0].url, "https://acme.kchat.infomaniak.com/api/v4/files?channel_id=channel-1&filename=note.txt");
+  assert.equal(calls[0].url, "https://acme.kchat.infomaniak.com/api/v4/files");
   assert.equal(calls[0].options.method, "POST");
-  assert.equal(calls[0].options.headers["Content-Type"], "text/plain");
-  assert.deepEqual([...calls[0].options.body], [...Buffer.from("hello")]);
+  // multipart: fetch sets the Content-Type with its boundary, so the service must not set one
+  assert.equal(calls[0].options.headers["Content-Type"], undefined);
+  const form = calls[0].options.body;
+  assert.ok(form instanceof FormData);
+  assert.equal(form.get("channel_id"), "channel-1");
+  const file = form.get("files");
+  assert.equal(file.name, "note.txt");
+  assert.equal(file.type, "text/plain");
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString(), "hello");
   assert.deepEqual(JSON.parse(calls[1].options.body), {
     channel_id: "channel-1",
     message: "See attached",
