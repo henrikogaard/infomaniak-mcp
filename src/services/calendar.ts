@@ -55,16 +55,37 @@ export class CalendarService {
     this.api = new InfomaniakAPI(config);
   }
 
+  /**
+   * The account's timezone and address, from the Infomaniak profile. Without a timezone the call is refused rather
+   * than guessed: a wrong default (this used to be Europe/Zurich) silently moves events and free windows by hours.
+   * Same rule as kmeet_schedule_room.
+   */
   private async getUserProfile(): Promise<{ timezone: string; email: string }> {
-    if (this.timezone && this.userEmail) {
+    if (this.timezone !== null && this.userEmail !== null) {
       return { timezone: this.timezone, email: this.userEmail };
     }
-    const res = (await this.api.get("/2/profile")) as ApiResponse;
-    const profile = res.data as Record<string, unknown>;
+    const howToContinue =
+      "Set a timezone in your Infomaniak account profile and try again. Times without an offset (e.g. 2026-12-08T09:00) need no timezone when listing or searching events.";
+    let profile: Record<string, unknown>;
+    try {
+      const res = (await this.api.get("/2/profile")) as ApiResponse;
+      profile = (res.data ?? {}) as Record<string, unknown>;
+    } catch (error) {
+      throw new Error(
+        `Could not read your account's timezone (${error instanceof Error ? error.message : String(error)}), so the calendar request was stopped and nothing was changed. ${howToContinue}`,
+        { cause: error },
+      );
+    }
     const preferences = profile.preferences as Record<string, unknown> | undefined;
     const timezonePreference = preferences?.timezone as Record<string, unknown> | undefined;
-    this.timezone = (timezonePreference?.name as string) ?? "Europe/Zurich";
-    this.userEmail = (profile.email as string) ?? "";
+    const name = timezonePreference?.name;
+    if (typeof name !== "string" || name.trim() === "") {
+      throw new Error(
+        `Your Infomaniak account profile has no timezone set, so the calendar request was stopped and nothing was changed. ${howToContinue}`,
+      );
+    }
+    this.timezone = name.trim();
+    this.userEmail = typeof profile.email === "string" ? profile.email : "";
     return { timezone: this.timezone, email: this.userEmail };
   }
 

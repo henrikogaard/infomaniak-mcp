@@ -25,9 +25,35 @@ interface RoomOptions {
 
 export class KMeetService {
   private api: InfomaniakAPI;
+  private accountTimezone?: string;
 
   constructor(config: Config) {
     this.api = new InfomaniakAPI(config);
+  }
+
+  /**
+   * The timezone set in the Infomaniak account (profile preferences), read once and kept. No guess: if it cannot be
+   * read, the caller is asked to name one, because a wrong default moves the meeting by hours.
+   */
+  async getAccountTimezone(): Promise<string> {
+    if (this.accountTimezone) return this.accountTimezone;
+    let name: unknown;
+    try {
+      const res = (await this.api.get("/2/profile")) as { data?: { preferences?: { timezone?: { name?: unknown } } } };
+      name = res.data?.preferences?.timezone?.name;
+    } catch (error) {
+      throw new Error(
+        `Could not read your account's timezone (${error instanceof Error ? error.message : String(error)}), so no room was scheduled. Pass timezone, e.g. America/Los_Angeles.`,
+        { cause: error },
+      );
+    }
+    if (typeof name !== "string" || name.trim() === "") {
+      throw new Error(
+        "Your account profile has no timezone set, so no room was scheduled. Pass timezone, e.g. America/Los_Angeles.",
+      );
+    }
+    this.accountTimezone = name.trim();
+    return this.accountTimezone;
   }
 
   /**
@@ -75,7 +101,7 @@ export class KMeetService {
       calendar_id: params.calendarId,
       starting_at: params.startingAt,
       ending_at: params.endingAt,
-      timezone: params.timezone ?? "Europe/Zurich",
+      timezone: params.timezone?.trim() || (await this.getAccountTimezone()),
       hostname: "kmeet.infomaniak.com",
       title: params.title,
       options,
