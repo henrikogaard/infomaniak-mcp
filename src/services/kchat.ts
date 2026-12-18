@@ -103,13 +103,22 @@ export class KChatService {
     return this.postMessage(post.channel_id, text, threadId, fileIds);
   }
 
-  async uploadFile(channelId: string, filename: string, base64Content: string, contentType = "application/octet-stream"): Promise<unknown> {
-    const params = new URLSearchParams({ channel_id: channelId, filename });
-    return this.request(`/files?${params}`, {
-      method: "POST",
-      headers: { "Content-Type": contentType },
-      body: new Uint8Array(Buffer.from(base64Content, "base64")),
-    });
+  async uploadFile(
+    channelId: string,
+    filename: string,
+    base64Content: string,
+    contentType = "application/octet-stream",
+  ): Promise<unknown> {
+    // Live check 2026-12-06: kChat refuses a raw body (422 "The files field is required"); it takes multipart form data
+    // with the file in `files` and the channel in `channel_id`.
+    const form = new FormData();
+    form.append("channel_id", channelId);
+    form.append(
+      "files",
+      new Blob([new Uint8Array(Buffer.from(base64Content, "base64"))], { type: contentType }),
+      filename,
+    );
+    return this.request("/files", { method: "POST", body: form });
   }
 
   async searchPosts(options: KChatSearchOptions): Promise<unknown> {
@@ -212,7 +221,9 @@ export class KChatService {
       Accept: "application/json",
       "User-Agent": "infomaniak-mcp",
     };
-    if (options.method === "POST" || options.method === "PUT" || options.method === "PATCH") {
+    // Multipart bodies get their Content-Type (with the boundary) from fetch itself.
+    const isForm = typeof FormData !== "undefined" && options.body instanceof FormData;
+    if (!isForm && (options.method === "POST" || options.method === "PUT" || options.method === "PATCH")) {
       headers["Content-Type"] = "application/json";
     }
 
