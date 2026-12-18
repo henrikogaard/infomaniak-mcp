@@ -31,19 +31,35 @@ export class ChkService {
     this.api = new InfomaniakAPI(config);
   }
 
-  async createShortUrl(params: {
-    url: string;
-    customAlias?: string;
-    expiresAt?: string;
-  }): Promise<ShortUrl> {
+  /**
+   * Chk takes only the address and an optional expiry. A custom name is not part of the API: sent anyway, it is
+   * ignored and a random code is made (checked live), so the tool refuses one before this point.
+   * On an account where Chk was never opened in the web app, Infomaniak answers 404 method_not_found; that is
+   * translated into a message saying what to do.
+   */
+  async createShortUrl(params: { url: string; expiresAt?: string }): Promise<ShortUrl> {
     const body: Record<string, unknown> = {
       url: params.url,
     };
-    if (params.customAlias) body.alias = params.customAlias;
     if (params.expiresAt) body.expiration_date = toEpochSeconds(params.expiresAt);
 
-    const res = (await this.api.post("/1/url-shortener", body)) as RawShortUrl;
-    return normalizeShortUrl(res);
+    // Live, the answer is a bare { code, url, created_at, expiration_date } with HTTP 201; the docs show it wrapped
+    // in { result, data }. Both are accepted.
+    let res: RawShortUrl | ApiResponse;
+    try {
+      res = (await this.api.post("/1/url-shortener", body)) as RawShortUrl | ApiResponse;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/method_not_found|Method not found/i.test(message)) {
+        throw new Error(
+          "Infomaniak refused to create the short link (method_not_found). This happens until Chk has been opened once in the web app (chk.infomaniak.com) and its terms accepted. Open it once, then try again.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    const raw = ("data" in res && res.data ? res.data : res) as RawShortUrl;
+    return normalizeShortUrl(raw);
   }
 
   async listShortUrls(): Promise<ShortUrl[]> {
