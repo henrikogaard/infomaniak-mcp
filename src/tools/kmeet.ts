@@ -35,7 +35,9 @@ export function registerKMeetTools(server: McpServer, kmeet: KMeetService, optio
       timezone: z
         .string()
         .optional()
-        .describe("Timezone (default: Europe/Zurich)"),
+        .describe(
+          "IANA timezone for starting_at and ending_at, e.g. America/Los_Angeles. Default: the timezone set in your Infomaniak account.",
+        ),
       description: z.string().optional().describe("Meeting description"),
       attendees: z
         .array(
