@@ -1,5 +1,6 @@
 import type { Config } from "../config.js";
 import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
+import { hasExplicitOffset, offsetToWallClock } from "./calendar-time.js";
 
 interface ApiResponse {
   data?: unknown;
@@ -101,6 +102,17 @@ export class CalendarService {
     return { timezone: this.timezone, email: this.userEmail };
   }
 
+  /**
+   * The Calendar API takes wall-clock times in the account's timezone. A time that names its
+   * own offset ("...Z", "...+02:00") is converted to that wall clock first, so the event lands
+   * at the moment the caller meant instead of the offset being dropped.
+   */
+  private async wallClock(value: string): Promise<string> {
+    if (!hasExplicitOffset(value)) return value;
+    const { timezone } = await this.getUserProfile();
+    return offsetToWallClock(value, timezone);
+  }
+
   async listCalendars(): Promise<Calendar[]> {
     if (this.calendarCache && this.calendarCache.expiresAt > Date.now()) {
       return this.calendarCache.calendars;
@@ -119,12 +131,14 @@ export class CalendarService {
     const calendars = calendarId
       ? [{ id: calendarId }]
       : await this.listCalendars();
+    const fromLocal = await this.wallClock(from);
+    const toLocal = await this.wallClock(to);
 
     const eventGroups = await Promise.all(calendars.map(async (cal) => {
       const res = (await this.api.get("/1/calendar/pim/event", {
         calendar_id: String(cal.id),
-        from: formatDateForApi(from),
-        to: formatDateForApi(to),
+        from: formatDateForApi(fromLocal),
+        to: formatDateForApi(toLocal),
       })) as ApiResponse;
       return (res.data ?? []) as CalendarEvent[];
     }));
@@ -164,8 +178,8 @@ export class CalendarService {
 
     const body = {
       title: params.title,
-      start: formatDateForApi(params.start),
-      end: formatDateForApi(params.end),
+      start: formatDateForApi(await this.wallClock(params.start)),
+      end: formatDateForApi(await this.wallClock(params.end)),
       description: params.description ?? "",
       freebusy: "busy",
       type: "event",
@@ -204,8 +218,8 @@ export class CalendarService {
 
     const body: Record<string, unknown> = {
       title: normalizeString(params.title ?? current.title, current.title, "Untitled"),
-      start: formatDateForApi(params.start ?? current.start),
-      end: formatDateForApi(params.end ?? current.end),
+      start: formatDateForApi(params.start ? await this.wallClock(params.start) : current.start),
+      end: formatDateForApi(params.end ? await this.wallClock(params.end) : current.end),
       description: normalizeString(params.description ?? current.description, "", ""),
       type: normalizeString(current.type, "event", "event"),
       fullday: current.fullday ?? false,
