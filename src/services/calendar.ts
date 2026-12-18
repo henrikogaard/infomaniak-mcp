@@ -28,7 +28,8 @@ interface CalendarEvent {
   freebusy?: string;
   attendees?: Attendee[];
   rrule?: string | null;
-  reminders?: Reminder[];
+  /** Reminders as the API returns them: {minutesBefore, action: "DISPLAY" | "EMAIL", uuid, ...}. */
+  alarms?: Alarm[];
   [key: string]: unknown;
 }
 
@@ -40,8 +41,19 @@ interface Attendee {
   className?: string;
 }
 
-interface Reminder {
-  minutes_before: number;
+interface Alarm {
+  minutesBefore?: number;
+  action?: string;
+  uuid?: string;
+  [key: string]: unknown;
+}
+
+/** A reminder as the create and update calls take it. It is not the shape the API returns (see Alarm). */
+interface WriteAlarm {
+  uuid: string;
+  type: string;
+  number: number;
+  unit: "minute";
 }
 
 export class CalendarService {
@@ -188,7 +200,7 @@ export class CalendarService {
       fallbackRecurrenceRule: current.rrule,
       reminderMinutes: params.reminderMinutes,
       clearReminders: params.clearReminders,
-      fallbackReminders: current.reminders,
+      fallbackAlarms: current.alarms,
     });
 
     const res = (await this.api.put(path, body)) as ApiResponse;
@@ -295,7 +307,7 @@ function addRecurrenceAndReminders(
     fallbackRecurrenceRule?: string | null;
     reminderMinutes?: number[];
     clearReminders?: boolean;
-    fallbackReminders?: Reminder[];
+    fallbackAlarms?: Alarm[];
   }
 ): void {
   if (options.clearRecurrence) {
@@ -306,12 +318,13 @@ function addRecurrenceAndReminders(
     body.rrule = options.fallbackRecurrenceRule;
   }
 
+  // A PUT without alarms removes them, so an update that does not touch reminders sends the current ones back.
   if (options.clearReminders) {
-    body.reminders = [];
+    body.alarms = [];
   } else if (options.reminderMinutes !== undefined) {
-    body.reminders = normalizeReminderMinutes(options.reminderMinutes);
-  } else if (options.fallbackReminders !== undefined) {
-    body.reminders = options.fallbackReminders;
+    body.alarms = normalizeReminderMinutes(options.reminderMinutes);
+  } else if (options.fallbackAlarms !== undefined) {
+    body.alarms = options.fallbackAlarms.map(toWriteAlarm);
   }
 }
 
@@ -325,11 +338,36 @@ function normalizeRecurrenceRule(value: string): string {
     : trimmed;
 }
 
-function normalizeReminderMinutes(values: number[]): Reminder[] {
-  return [...new Set(values.map((value) => {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new Error("Reminder minutes must be zero or a positive number.");
-    }
-    return Math.floor(value);
-  }))].sort((left, right) => left - right).map((minutes) => ({ minutes_before: minutes }));
+function normalizeReminderMinutes(values: number[]): WriteAlarm[] {
+  return [
+    ...new Set(
+      values.map((value) => {
+        if (!Number.isFinite(value) || value < 0) {
+          throw new Error("Reminder minutes must be zero or a positive number.");
+        }
+        return Math.floor(value);
+      }),
+    ),
+  ]
+    .sort((left, right) => left - right)
+    .map((minutes) => ({ uuid: "", type: "DISPLAY", number: minutes, unit: "minute" as const }));
+}
+
+/**
+ * Turns a reminder read from the API ({minutesBefore, action}) into the shape a PUT takes ({type, number, unit}).
+ * A reminder that is not "so many minutes before" (a fixed date, for instance) is not understood, so the update
+ * stops rather than drop or garble it.
+ */
+function toWriteAlarm(alarm: Alarm): WriteAlarm {
+  if (typeof alarm.minutesBefore !== "number" || typeof alarm.action !== "string" || alarm.action === "") {
+    throw new Error(
+      "This event has a reminder the connector cannot carry over (it is not a plain 'minutes before' reminder), so it was not updated. Pass reminder_minutes to replace the reminders or clear_reminders=true to remove them.",
+    );
+  }
+  return {
+    uuid: typeof alarm.uuid === "string" ? alarm.uuid : "",
+    type: alarm.action,
+    number: alarm.minutesBefore,
+    unit: "minute",
+  };
 }
