@@ -110,6 +110,9 @@ test("CalendarService converts times with an offset to the account's wall clock 
         }],
       });
     }
+    if (href.endsWith("/1/calendar/pim/event/event-1") && (options.method ?? "GET") === "GET") {
+      return jsonResponse({ result: "success", data: { id: "event-1", attendees: [] } });
+    }
     if (href.endsWith("/1/calendar/pim/event/event-1") && options.method === "PUT") {
       return jsonResponse({ result: "success", data: { id: "event-1", title: "Call" } });
     }
