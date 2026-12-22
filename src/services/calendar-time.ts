@@ -45,3 +45,34 @@ export function offsetToWallClock(value: string, timezone: string): string {
   const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? "00";
   return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}`;
 }
+
+/** UTC offset of `timezone` at an instant, in milliseconds. */
+function timezoneOffsetMs(timezone: string, instantMs: number): number {
+  const wallClock = offsetToWallClock(new Date(instantMs).toISOString(), timezone);
+  return Date.parse(`${wallClock.replace(" ", "T")}Z`) - instantMs;
+}
+
+/**
+ * Convert "YYYY-MM-DD HH:mm:ss" wall-clock time in one timezone to the wall-clock time of the
+ * same moment in another: "2026-12-21 09:00:00" in America/Los_Angeles is "2026-12-21 17:00:00" in UTC.
+ */
+export function convertWallClock(value: string, fromTimezone: string, toTimezone: string): string {
+  if (fromTimezone === toTimezone) return value;
+  const wallMs = Date.parse(`${value.replace(" ", "T")}Z`);
+  if (Number.isNaN(wallMs)) {
+    throw new Error(`"${value}" is not a valid date-time.`);
+  }
+  // The offset depends on the moment being looked for, so the first estimate is corrected once.
+  const estimate = wallMs - timezoneOffsetMs(fromTimezone, wallMs);
+  const instant = wallMs - timezoneOffsetMs(fromTimezone, estimate);
+  return offsetToWallClock(new Date(instant).toISOString(), toTimezone);
+}
+
+export function isValidTimezone(timezone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    return true;
+  } catch {
+    return false;
+  }
+}

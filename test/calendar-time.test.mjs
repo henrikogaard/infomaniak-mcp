@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { CalendarService } from "../dist/services/calendar.js";
-import { hasExplicitOffset, offsetToWallClock } from "../dist/services/calendar-time.js";
+import { convertWallClock, hasExplicitOffset, offsetToWallClock } from "../dist/services/calendar-time.js";
 
 function jsonResponse(body) {
   return {
@@ -143,4 +143,107 @@ test("CalendarService converts times with an offset to the account's wall clock 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("convertWallClock keeps the moment, across a date change and daylight saving", () => {
+  const zone = "America/Los_Angeles";
+  assert.equal(convertWallClock("2026-12-21 09:00:00", zone, "UTC"), "2026-12-21 17:00:00");
+  assert.equal(convertWallClock("2026-07-06 09:00:00", zone, "UTC"), "2026-07-06 16:00:00");
+  assert.equal(convertWallClock("2026-12-21 17:00:00", zone, "Europe/Oslo"), "2026-12-22 02:00:00");
+  // The day the clocks change in Los Angeles: UTC-8 until 02:00, UTC-7 from 03:00.
+  assert.equal(convertWallClock("2026-03-08 01:30:00", zone, "UTC"), "2026-03-08 09:30:00");
+  assert.equal(convertWallClock("2026-03-08 03:30:00", zone, "UTC"), "2026-03-08 10:30:00");
+  assert.equal(convertWallClock("2026-12-21 09:00:00", zone, zone), "2026-12-21 09:00:00");
+  assert.throws(() => convertWallClock("tomorrow", zone, "UTC"), /not a valid date-time/);
+});
+
+const utcEvent = {
+  id: "event-1",
+  title: "Office hours",
+  description: "",
+  type: "event",
+  fullday: false,
+  start: "2026-12-21 16:00:00",
+  end: "2026-12-21 16:30:00",
+  timezone_start: "UTC",
+  timezone_end: "UTC",
+};
+
+/** Updates `event` for an account in Los Angeles and returns the bodies that were saved. */
+async function updateEvent(event, changes) {
+  const originalFetch = globalThis.fetch;
+  const writes = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    const method = options.method ?? "GET";
+    if (href.endsWith("/2/profile")) {
+      return jsonResponse({
+        result: "success",
+        data: { email: "user@example.com", preferences: { timezone: { name: "America/Los_Angeles" } } },
+      });
+    }
+    if (href.endsWith("/1/calendar/pim/calendar")) {
+      return jsonResponse({ result: "success", data: { calendars: [{ id: "cal-1", name: "Work" }] } });
+    }
+    if (href.includes("/1/calendar/pim/event?")) {
+      return jsonResponse({ result: "success", data: [event] });
+    }
+    if (href.endsWith("/1/calendar/pim/event/event-1") && method === "GET") {
+      return jsonResponse({ result: "success", data: { ...event, attendees: [] } });
+    }
+    if (href.endsWith("/1/calendar/pim/event/event-1") && method === "PUT") {
+      writes.push(JSON.parse(options.body));
+      return jsonResponse({ result: "success", data: { id: "event-1" } });
+    }
+    throw new Error(`Unexpected request ${method} ${url}`);
+  };
+  let error;
+  try {
+    await new CalendarService(makeConfig()).updateEvent("event-1", changes);
+  } catch (caught) {
+    error = caught;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  return { writes, error };
+}
+
+for (const [name, start, end] of [
+  ["Z", "2026-12-21T17:00:00Z", "2026-12-21T17:30:00Z"],
+  ["an offset", "2026-12-21T09:00:00-08:00", "2026-12-21T09:30:00-08:00"],
+  ["no offset (account time)", "2026-12-21T09:00:00", "2026-12-21T09:30:00"],
+]) {
+  test(`moving an event stored in UTC keeps the moment of a time with ${name}`, async () => {
+    const { writes } = await updateEvent(utcEvent, { start, end });
+    assert.equal(writes[0].start, "2026-12-21 17:00:00");
+    assert.equal(writes[0].end, "2026-12-21 17:30:00");
+    assert.equal(writes[0].timezone_start, "UTC");
+    assert.equal(writes[0].timezone_end, "UTC");
+  });
+}
+
+test("start and end each use their own timezone, and a time that is not given stays as stored", async () => {
+  const flight = { ...utcEvent, timezone_start: "America/New_York", timezone_end: "Europe/Oslo" };
+  const both = await updateEvent(flight, { start: "2026-12-21T09:00:00", end: "2026-12-22T01:00:00Z" });
+  assert.equal(both.writes[0].start, "2026-12-21 12:00:00");
+  assert.equal(both.writes[0].end, "2026-12-22 02:00:00");
+  const endOnly = await updateEvent(utcEvent, { end: "2026-12-21T09:00:00" });
+  assert.equal(endOnly.writes[0].start, "2026-12-21 16:00:00");
+  assert.equal(endOnly.writes[0].end, "2026-12-21 17:00:00");
+});
+
+test("a full-day event moves by date, whatever its timezone", async () => {
+  const { writes } = await updateEvent({ ...utcEvent, fullday: true }, { start: "2026-12-24", end: "2026-12-25T00:00:00Z" });
+  assert.equal(writes[0].start, "2026-12-24 00:00:00");
+  assert.equal(writes[0].end, "2026-12-25 00:00:00");
+});
+
+test("an event in an unreadable timezone is not moved, but can still be renamed", async () => {
+  const odd = { ...utcEvent, timezone_start: "Custom Zone", timezone_end: "Custom Zone" };
+  const moved = await updateEvent(odd, { start: "2026-12-21T09:00:00" });
+  assert.match(moved.error?.message ?? "", /timezone this server cannot read \("Custom Zone"\)/);
+  assert.equal(moved.writes.length, 0);
+  const renamed = await updateEvent(odd, { title: "Renamed" });
+  assert.equal(renamed.writes[0].title, "Renamed");
+  assert.equal(renamed.writes[0].start, "2026-12-21 16:00:00");
 });
