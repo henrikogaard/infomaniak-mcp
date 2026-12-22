@@ -667,11 +667,12 @@ export class MailApiService implements Partial<MailToolService> {
 
   async saveDraft(params: MailSaveDraftParams): Promise<MailDraftResult> {
     const { mailbox, draftPayload, draftUuid, draftUid } = await this.createDraft(params);
-    await this.prepareDraftPayload(mailbox, draftPayload, draftUuid, draftUid, params.attachments);
+    const prepared = await this.prepareDraftPayload(mailbox, draftPayload, draftUuid, draftUid, params.attachments);
     return {
       mailboxUuid: mailbox.uuid,
       draftId: draftUuid,
-      uid: draftUid,
+      // Attaching files saves the draft again under a new UID, which makes the first one stale.
+      uid: prepared.uid ?? draftUid,
       resource: `/api/mail/${mailbox.uuid}/draft/${draftUuid}`,
     };
   }
@@ -1032,7 +1033,7 @@ export class MailApiService implements Partial<MailToolService> {
         headers: {
           "Content-Type": attachment.contentType ?? "application/octet-stream",
           "x-ws-attachment-disposition": attachment.contentDisposition ?? "attachment",
-          "x-ws-attachment-filename": attachment.filename,
+          "x-ws-attachment-filename": attachmentFilenameHeader(attachment.filename),
           "x-ws-attachment-mime-type": attachment.contentType ?? "application/octet-stream",
         },
         body: new Uint8Array(bytes),
@@ -1420,6 +1421,14 @@ function summarizeApiAttachments(message: RawMessage): MailAttachment[] {
   }));
 }
 
+/**
+ * The Mail API percent-decodes the attachment name it gets in this header, and a header cannot carry most
+ * non-ASCII text. Names with anything beyond printable ASCII, or with a percent sign, are sent percent-encoded.
+ */
+function attachmentFilenameHeader(filename: string): string {
+  return /^[\x20-\x7e]*$/.test(filename) && !filename.includes("%") ? filename : encodeURIComponent(filename);
+}
+
 function parseContentDispositionFilename(value: string | null): string | undefined {
   if (!value) return undefined;
   const encoded = value.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
@@ -1430,7 +1439,18 @@ function parseContentDispositionFilename(value: string | null): string | undefin
       return encoded;
     }
   }
-  return value.match(/filename="?([^";]+)"?/i)?.[1]?.trim();
+  const plain = value.match(/filename="?([^";]+)"?/i)?.[1]?.trim();
+  return plain === undefined ? undefined : utf8FromHeaderText(plain);
+}
+
+/**
+ * fetch returns header values with one character per byte, so a name sent as raw UTF-8 bytes shows "é" as "Ã©".
+ * Returns the real name when the bytes are valid UTF-8, and the text as it came otherwise.
+ */
+function utf8FromHeaderText(text: string): string {
+  if (!/[\x80-\xff]/.test(text) || /[^\x00-\xff]/.test(text)) return text;
+  const decoded = Buffer.from(text, "latin1").toString("utf8");
+  return decoded.includes("\ufffd") ? text : decoded;
 }
 
 function toRecipient(email: string): { name: string; email: string } {
