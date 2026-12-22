@@ -61,6 +61,67 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
 
   registerStructuredTool(
     server,
+    "calendar_search_events",
+    "Search calendar events by text (title, description, location; all words must match). The Calendar API has no text search, so this scans a date window: default 30 days back to 180 days ahead, at most 730 days. Use from/to to search elsewhere.",
+    {
+      query: z.string().describe("Words to look for, e.g. 'budget review'"),
+      from: z.string().optional().describe("Start of the window (ISO 8601). Default: 30 days ago."),
+      to: z.string().optional().describe("End of the window (ISO 8601). Default: 180 days from now."),
+      calendar_id: z.string().optional().describe("Calendar ID (omit for all calendars)"),
+      limit: z.number().int().min(1).max(200).optional().describe("Maximum events to return (default 50)"),
+    },
+    readOnlyTool,
+    async ({ query, from, to, calendar_id, limit }) => {
+      const result = await calendar.searchEvents({ query, from, to, calendarId: calendar_id, limit });
+      return withUntrustedContent(jsonResult(result), "calendar", ["events"]);
+    },
+    objectOutputSchema,
+  );
+
+  registerStructuredTool(
+    server,
+    "calendar_find_free_time",
+    "Find free windows in the user's own calendars: working hours minus every event that blocks time (events marked free are ignored; an event the user declined still counts as busy). Times are wall-clock in the user's profile timezone. It does not look at other people's calendars. Window limited to 366 days.",
+    {
+      from: z.string().describe("Start of the search window (ISO 8601 date or date-time)"),
+      to: z.string().describe("End of the search window (ISO 8601 date or date-time)"),
+      duration_minutes: z.number().int().min(5).max(1440).describe("Minimum length of a free window, in minutes"),
+      work_start: z.string().optional().describe("Start of the working day, HH:mm (default 09:00)"),
+      work_end: z.string().optional().describe("End of the working day, HH:mm (default 17:00)"),
+      weekdays: z
+        .array(z.string())
+        .optional()
+        .describe("Days to consider: mon, tue, wed, thu, fri, sat, sun (default mon-fri)"),
+      buffer_minutes: z
+        .number()
+        .int()
+        .min(0)
+        .max(240)
+        .optional()
+        .describe("Gap to keep before and after every busy event (default 0)"),
+      calendar_id: z.string().optional().describe("Calendar ID (omit for all calendars)"),
+      limit: z.number().int().min(1).max(100).optional().describe("Maximum windows to return (default 20)"),
+    },
+    readOnlyTool,
+    async ({ from, to, duration_minutes, work_start, work_end, weekdays, buffer_minutes, calendar_id, limit }) => {
+      const result = await calendar.findFreeTime({
+        from,
+        to,
+        durationMinutes: duration_minutes,
+        workStart: work_start,
+        workEnd: work_end,
+        weekdays,
+        bufferMinutes: buffer_minutes,
+        calendarId: calendar_id,
+        limit,
+      });
+      return jsonResult(result);
+    },
+    objectOutputSchema,
+  );
+
+  registerStructuredTool(
+    server,
     "calendar_create_event",
     "Create a new calendar event. When attendees are present, invitations are sent and STRICT_CONFIRM_EXTERNAL_SEND requires exact confirmation: SEND CALENDAR INVITE TO <comma-separated attendees>.",
     {

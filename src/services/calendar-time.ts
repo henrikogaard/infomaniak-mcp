@@ -87,3 +87,44 @@ export function isValidTimezone(timezone: string): boolean {
     return false;
   }
 }
+
+// Helpers for the Calendar API's "wall clock" timestamps ("YYYY-MM-DD HH:mm:ss" with no
+// offset). Values are treated as plain wall-clock numbers on a UTC timeline, which is
+// only used for ordering and arithmetic, never shown as UTC.
+
+const NAIVE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/;
+
+/** Wall-clock timestamp to milliseconds on a naive timeline. Returns undefined if unparseable. */
+export function naiveToMs(value: string): number | undefined {
+  const match = value.trim().match(NAIVE_PATTERN);
+  if (!match) return undefined;
+  const [, year, month, day, hour, minute, second] = match;
+  return Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour ?? 0),
+    Number(minute ?? 0),
+    Number(second ?? 0),
+  );
+}
+
+export function msToNaive(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+  return (
+    `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ` +
+    `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`
+  );
+}
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Splits [fromMs, toMs] into consecutive windows of at most windowMs. */
+export function splitWindows(fromMs: number, toMs: number, windowMs: number): Array<{ from: number; to: number }> {
+  const windows: Array<{ from: number; to: number }> = [];
+  for (let start = fromMs; start < toMs; start += windowMs) {
+    windows.push({ from: start, to: Math.min(start + windowMs, toMs) });
+  }
+  return windows;
+}

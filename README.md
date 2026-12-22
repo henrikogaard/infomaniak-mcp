@@ -183,7 +183,7 @@ The server intentionally degrades by service. A partially configured setup is st
 | `INFOMANIAK_TOKEN` + `AI_PRODUCT_ID` | Euria AI tools |
 | `INFOMANIAK_TOKEN` + `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` | Experimental Swiss Transfer tools |
 
-With all stable credentials configured, the server advertises 105 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
+With all stable credentials configured, the server advertises 107 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
 
 Set `INFOMANIAK_READONLY=1` when you want a safer, smaller tool surface. In that mode, the server still registers prompts and resources, but only tools explicitly annotated as read-only are advertised through `tools/list`; send, create, update, delete, upload, and other mutating tools are hidden.
 
@@ -507,6 +507,8 @@ Requires: `INFOMANIAK_TOKEN`
 | `calendar_list_calendars` | List all available calendars |
 | `calendar_list_events` | Find events and their IDs in a date range (ISO 8601 dates) |
 | `calendar_get_event` | Read a single event by `event_id`, including guest responses when available |
+| `calendar_search_events` | Search events by words in the title, description, or location within a date window |
+| `calendar_find_free_time` | Find free windows in your own calendars within working hours |
 | `calendar_create_event` | Create an event on the default calendar or a specified `calendar_id`, with optional guests, RRULE recurrence, and reminder offsets |
 | `calendar_update_event` | Edit a meeting, change guests, or replace or clear recurrence and reminders |
 | `calendar_delete_event` | Delete an event with exact confirmation and optional cancellation emails |
