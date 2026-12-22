@@ -603,6 +603,10 @@ function timeValue(value: unknown): string | undefined {
   if (!value) {
     return undefined;
   }
+  // DUE;VALUE=DATE is a calendar day, not a moment. A JS date would pin it to midnight in the server's timezone.
+  if (value instanceof ICAL.Time && value.isDate) {
+    return value.toString();
+  }
   if (typeof value === "object" && "toJSDate" in value && typeof value.toJSDate === "function") {
     return value.toJSDate().toISOString();
   }
