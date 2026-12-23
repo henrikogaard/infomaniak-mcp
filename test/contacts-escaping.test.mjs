@@ -132,3 +132,84 @@ test("a contact is read with its vCard escapes removed: commas, semicolons, back
   assert.equal(contact.organization, "Changed, Org; Ltd");
   assert.deepEqual(contact.email, ["ada@example.com"]);
 });
+
+/** Updates the stored vCard and returns the lines that were saved. */
+async function update(storedVCard, params) {
+  const client = makeClient(storedVCard);
+  await makeService(client).updateContact(ADA, params);
+  return client.calls.updated[0].vCard.data.split("\r\n");
+}
+
+test("a line separator inside a created value is not read back as another property", async () => {
+  for (const separator of ["\u2028", "\u2029"]) {
+    const displayName = `Ada${separator}EMAIL:other@example.net`;
+    const organization = `Math${separator}TEL:+41 9 999`;
+    const vcard = await create({ displayName, organization });
+    const contact = await makeService(makeClient(vcard)).getContact(ADA);
+    assert.equal(contact.displayName, displayName);
+    assert.equal(contact.organization, organization);
+    assert.deepEqual(contact.email, []);
+    assert.deepEqual(contact.phone, []);
+  }
+});
+
+test("a contact written elsewhere is read by its own lines only: CRLF or LF, not U+2028, U+2029 or a lone CR", async () => {
+  for (const separator of ["\u2028", "\u2029", "\r"]) {
+    for (const lineEnd of ["\r\n", "\n"]) {
+      const stored = [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        "UID:eve",
+        `NOTE:hello${separator}EMAIL:planted@example.net${separator}FN:Planted${separator}TEL:+41 9 999`,
+        "FN:Eve",
+        "EMAIL;TYPE=INTERNET:eve@example.com",
+        "END:VCARD",
+      ].join(lineEnd);
+      const contact = await makeService(makeClient(stored)).getContact(ADA);
+      assert.equal(contact.displayName, "Eve");
+      assert.deepEqual(contact.email, ["eve@example.com"]);
+      assert.deepEqual(contact.phone, []);
+    }
+  }
+});
+
+test("a folded line is still read as one value", async () => {
+  const stored = ["BEGIN:VCARD", "VERSION:3.0", "UID:ada", "FN:Ada Love", " lace", "EMAIL:ada@exam", "\tple.com", "END:VCARD"].join("\r\n");
+  const contact = await makeService(makeClient(stored)).getContact(ADA);
+  assert.equal(contact.displayName, "Ada Lovelace");
+  assert.deepEqual(contact.email, ["ada@example.com"]);
+});
+
+test("an update replaces the contact's own FN line, not the same text inside another value", async () => {
+  const note = "NOTE:hello\u2028FN:Planted";
+  const lines = await update(
+    ["BEGIN:VCARD", "VERSION:3.0", "UID:ada", note, "FN:Old Name", "END:VCARD"].join("\r\n"),
+    { displayName: "New Name" },
+  );
+  assert.deepEqual(lines, ["BEGIN:VCARD", "VERSION:3.0", "UID:ada", note, "FN:New Name", "END:VCARD"]);
+});
+
+test("a dollar sequence in an updated value is written as it is", async () => {
+  const bare = ["BEGIN:VCARD", "VERSION:3.0", "UID:ada", "FN:Old Name", "END:VCARD"].join("\r\n");
+  for (const value of ["Price $& Co", "x$'", "x$`", "$1 $$ $<a>"]) {
+    // FN and ORG are replaced where they stand.
+    assert.deepEqual(await update(simpleVCard, { displayName: value, organization: value }), [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:ada",
+      `FN:${value}`,
+      `ORG:${value}`,
+      "END:VCARD",
+    ]);
+    // A property the contact did not have is added before END:VCARD.
+    assert.deepEqual(await update(bare, { phone: value, organization: value }), [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:ada",
+      "FN:Old Name",
+      `TEL;TYPE=CELL:${value}`,
+      `ORG:${value}`,
+      "END:VCARD",
+    ]);
+  }
+});

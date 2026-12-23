@@ -404,8 +404,7 @@ function uniqueNonEmpty(values: string[]): string[] {
 }
 
 function replaceAllVCardProperties(data: string, property: string, replacementLines: string[]): string {
-  const withoutExisting = data
-    .split(/\r?\n/)
+  const withoutExisting = splitVCardLines(data)
     .filter((line) => !new RegExp(`^${property}(?:[;:]|$)`, "i").test(line))
     .join("\r\n");
   if (replacementLines.length === 0) {
@@ -414,16 +413,28 @@ function replaceAllVCardProperties(data: string, property: string, replacementLi
   return insertBeforeEnd(withoutExisting, replacementLines.join("\r\n"));
 }
 
+/**
+ * The lines of a vCard. Only CRLF and LF end a line. A multiline regex would also break on U+2028,
+ * U+2029 and a lone CR, and so read text inside a value as a property of its own.
+ */
+function splitVCardLines(data: string): string[] {
+  return data.split(/\r?\n/);
+}
+
 function replaceOrInsertVCardProperty(data: string, property: string, replacementLine: string): string {
-  const pattern = new RegExp(`^${property}[^:]*:.*$`, "mi");
-  if (pattern.test(data)) {
-    return data.replace(pattern, replacementLine);
+  const pattern = new RegExp(`^${property}[^:]*:`, "i");
+  const lines = splitVCardLines(data);
+  const index = lines.findIndex((line) => pattern.test(line));
+  if (index === -1) {
+    return insertBeforeEnd(data, replacementLine);
   }
-  return insertBeforeEnd(data, replacementLine);
+  lines[index] = replacementLine;
+  return lines.join("\r\n");
 }
 
 function insertBeforeEnd(data: string, line: string): string {
-  return data.replace(/END:VCARD\s*$/i, `${line}\r\nEND:VCARD`);
+  // A function, so that "$&" and the like in the new line are written as they are.
+  return data.replace(/END:VCARD\s*$/i, () => `${line}\r\nEND:VCARD`);
 }
 
 function escapeVCardText(value: string): string {
@@ -445,16 +456,17 @@ function parseVCard(vc: DAVVCard): Contact {
   const data = (vc.data as string) ?? "";
 
   // Handle vCard line folding: lines starting with space/tab are continuations
-  const unfolded = data.replace(/\r?\n[ \t]/g, "");
+  const lines = splitVCardLines(data.replace(/\r?\n[ \t]/g, ""));
 
-  const get = (field: string): string | undefined => {
-    const match = unfolded.match(new RegExp(`^${field}[^:]*:(.*)$`, "mi"));
-    return match ? unescapeVCardText(match[1].trim()) : undefined;
-  };
   const getAll = (field: string): string[] => {
-    const matches = unfolded.matchAll(new RegExp(`^${field}[^:]*:(.*)$`, "gmi"));
-    return Array.from(matches, (m) => unescapeVCardText(m[1].trim()));
+    // "s" lets the value hold any character, so a line is never cut short at U+2028 or a lone CR.
+    const pattern = new RegExp(`^${field}[^:]*:(.*)$`, "is");
+    return lines.flatMap((line) => {
+      const match = line.match(pattern);
+      return match ? [unescapeVCardText(match[1].trim())] : [];
+    });
   };
+  const get = (field: string): string | undefined => getAll(field)[0];
 
   return {
     url: vc.url,
