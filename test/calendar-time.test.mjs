@@ -247,3 +247,71 @@ test("an event in an unreadable timezone is not moved, but can still be renamed"
   assert.equal(renamed.writes[0].title, "Renamed");
   assert.equal(renamed.writes[0].start, "2026-12-21 16:00:00");
 });
+
+async function createEvent(timezone, params) {
+  const originalFetch = globalThis.fetch;
+  const posts = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    if (href.endsWith("/2/profile")) {
+      return jsonResponse({
+        result: "success",
+        data: { email: "me@example.test", preferences: { timezone: { name: timezone } } },
+      });
+    }
+    if (href.endsWith("/1/calendar/pim/calendar")) {
+      return jsonResponse({ result: "success", data: { calendars: [{ id: "cal-1", name: "Work" }] } });
+    }
+    if (options.method === "POST") {
+      posts.push(JSON.parse(options.body));
+      return jsonResponse({ result: "success", data: { id: "event-1" } });
+    }
+    throw new Error(`Unexpected request ${options.method} ${href}`);
+  };
+  try {
+    await new CalendarService(makeConfig()).createEvent({ title: "Holiday", ...params });
+  } catch (error) {
+    return { posts, error };
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  return { posts };
+}
+
+test("a new full-day event keeps its date, whatever the account's timezone or the offset", async () => {
+  for (const timezone of ["Europe/Oslo", "America/Los_Angeles", "Pacific/Auckland"]) {
+    for (const suffix of ["", "T00:00:00", "T00:00:00Z", "T00:00:00+01:00", "T00:00:00-08:00"]) {
+      const { posts, error } = await createEvent(timezone, {
+        start: `2026-12-24${suffix}`,
+        end: `2026-12-25${suffix}`,
+        fullDay: true,
+      });
+      assert.equal(error, undefined);
+      assert.equal(posts[0].fullday, true);
+      assert.equal(posts[0].start, "2026-12-24 00:00:00", `${timezone} ${suffix}`);
+      assert.equal(posts[0].end, "2026-12-25 00:00:00", `${timezone} ${suffix}`);
+    }
+  }
+});
+
+test("a timed event given with Z is still converted", async () => {
+  const { posts } = await createEvent("Europe/Oslo", { start: "2026-12-24T00:00:00Z", end: "2026-12-24T01:00:00Z" });
+  assert.equal(posts[0].fullday, false);
+  assert.equal(posts[0].start, "2026-12-24 01:00:00");
+  assert.equal(posts[0].end, "2026-12-24 02:00:00");
+});
+
+test("a day the month does not have is refused, not moved into the next month", async () => {
+  for (const day of ["2026-02-30", "2026-02-29", "2026-04-31"]) {
+    assert.throws(() => offsetToWallClock(`${day}T10:00:00Z`, "Europe/Oslo"), /not a valid date-time/, day);
+    assert.throws(() => convertWallClock(`${day} 10:00:00`, "Europe/Oslo", "UTC"), /not a valid date-time/, day);
+  }
+  assert.equal(offsetToWallClock("2028-02-29T10:00:00Z", "Europe/Oslo"), "2028-02-29 11:00:00");
+
+  const { posts, error } = await createEvent("Europe/Oslo", {
+    start: "2026-02-30T10:00:00Z",
+    end: "2026-02-30T11:00:00Z",
+  });
+  assert.match(error.message, /"2026-02-30T10:00:00Z" is not a valid date-time/);
+  assert.deepEqual(posts, []);
+});

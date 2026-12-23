@@ -2,6 +2,15 @@
 const EXPLICIT_OFFSET_PATTERN =
   /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}(?::?\d{2})?)$/i;
 
+/** Throws for a day the month does not have. Date would turn 2026-02-30 into March 2 without a word. */
+function assertDayExists(value: string): void {
+  const date = value.trim().slice(0, 10);
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw new Error(`"${value}" is not a valid date-time.`);
+  }
+}
+
 /** True when the value is a date-time that names its own UTC offset (a trailing Z or +hh:mm). */
 export function hasExplicitOffset(value: string): boolean {
   return EXPLICIT_OFFSET_PATTERN.test(value.trim());
@@ -17,6 +26,7 @@ export function offsetToWallClock(value: string, timezone: string): string {
   if (!match) {
     throw new Error(`Not a date-time with an offset: ${value}`);
   }
+  assertDayExists(value);
   const [, date, time, seconds, rawOffset] = match;
   let offset = rawOffset.toUpperCase();
   if (offset !== "Z") {
@@ -58,6 +68,7 @@ function timezoneOffsetMs(timezone: string, instantMs: number): number {
  */
 export function convertWallClock(value: string, fromTimezone: string, toTimezone: string): string {
   if (fromTimezone === toTimezone) return value;
+  assertDayExists(value);
   const wallMs = Date.parse(`${value.replace(" ", "T")}Z`);
   if (Number.isNaN(wallMs)) {
     throw new Error(`"${value}" is not a valid date-time.`);

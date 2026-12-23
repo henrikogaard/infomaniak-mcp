@@ -176,15 +176,19 @@ export class CalendarService {
       }
     }
 
+    // A full-day event is a date, not a moment, so its date is kept as given, as in updateEvent.
+    const fullDay = params.fullDay ?? false;
+    const newTime = async (value: string) => formatDateForApi(fullDay ? value : await this.wallClock(value));
+
     const body = {
       title: params.title,
-      start: formatDateForApi(await this.wallClock(params.start)),
-      end: formatDateForApi(await this.wallClock(params.end)),
+      start: await newTime(params.start),
+      end: await newTime(params.end),
       description: params.description ?? "",
       freebusy: "busy",
       type: "event",
       calendar_id: calendarId,
-      fullday: params.fullDay ?? false,
+      fullday: fullDay,
       timezone_start: timezone,
       timezone_end: timezone,
       attendees: attendeeList,
