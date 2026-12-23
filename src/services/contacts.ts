@@ -207,13 +207,13 @@ export class ContactsService {
     // If no first/last name given, try to split displayName
     let nField: string;
     if (lastName || firstName) {
-      nField = `${lastName};${firstName};;;`;
+      nField = `${escapeVCardText(lastName)};${escapeVCardText(firstName)};;;`;
     } else {
       const parts = params.displayName.trim().split(/\s+/);
       if (parts.length >= 2) {
-        nField = `${parts.slice(1).join(" ")};${parts[0]};;;`;
+        nField = `${escapeVCardText(parts.slice(1).join(" "))};${escapeVCardText(parts[0])};;;`;
       } else {
-        nField = `${params.displayName};;;;`;
+        nField = `${escapeVCardText(params.displayName)};;;;`;
       }
     }
 
@@ -221,7 +221,7 @@ export class ContactsService {
       "BEGIN:VCARD",
       "VERSION:3.0",
       `UID:${uid}`,
-      `FN:${params.displayName}`,
+      `FN:${escapeVCardText(params.displayName)}`,
       `N:${nField}`,
     ];
     for (const email of normalizeMultiValue(params.emails, params.email)) {
@@ -429,9 +429,16 @@ function insertBeforeEnd(data: string, line: string): string {
 function escapeVCardText(value: string): string {
   return value
     .replace(/\\/g, "\\\\")
-    .replace(/\r?\n/g, "\\n")
+    .replace(/\r\n|\r|\n/g, "\\n")
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,");
+}
+
+/** The reverse of escapeVCardText. */
+function unescapeVCardText(value: string): string {
+  return value.replace(/\\([nN,;\\])/g, (_match, character: string) =>
+    character.toLowerCase() === "n" ? "\n" : character
+  );
 }
 
 function parseVCard(vc: DAVVCard): Contact {
@@ -442,11 +449,11 @@ function parseVCard(vc: DAVVCard): Contact {
 
   const get = (field: string): string | undefined => {
     const match = unfolded.match(new RegExp(`^${field}[^:]*:(.*)$`, "mi"));
-    return match?.[1]?.trim();
+    return match ? unescapeVCardText(match[1].trim()) : undefined;
   };
   const getAll = (field: string): string[] => {
     const matches = unfolded.matchAll(new RegExp(`^${field}[^:]*:(.*)$`, "gmi"));
-    return Array.from(matches, (m) => m[1].trim());
+    return Array.from(matches, (m) => unescapeVCardText(m[1].trim()));
   };
 
   return {
