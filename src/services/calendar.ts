@@ -30,7 +30,7 @@ interface CalendarEvent {
   attendees?: Attendee[];
   rrule?: string | null;
   /** Reminders as the API returns them: {minutesBefore, action: "DISPLAY" | "EMAIL", uuid, ...}. */
-  alarms?: Alarm[];
+  alarms?: Alarm[] | null;
   [key: string]: unknown;
 }
 
@@ -366,7 +366,7 @@ function addRecurrenceAndReminders(
     fallbackRecurrenceRule?: string | null;
     reminderMinutes?: number[];
     clearReminders?: boolean;
-    fallbackAlarms?: Alarm[];
+    fallbackAlarms?: Alarm[] | null;
   }
 ): void {
   if (options.clearRecurrence) {
@@ -382,7 +382,7 @@ function addRecurrenceAndReminders(
     body.alarms = [];
   } else if (options.reminderMinutes !== undefined) {
     body.alarms = normalizeReminderMinutes(options.reminderMinutes);
-  } else if (options.fallbackAlarms !== undefined) {
+  } else if (options.fallbackAlarms != null) {
     body.alarms = options.fallbackAlarms.map(toWriteAlarm);
   }
 }

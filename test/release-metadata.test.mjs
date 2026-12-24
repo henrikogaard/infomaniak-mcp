@@ -7,7 +7,7 @@ test("release metadata and the MCP server agree on the package version", () => {
   const packageLock = JSON.parse(readFileSync("package-lock.json", "utf8"));
   const indexSource = readFileSync("src/index.ts", "utf8");
 
-  assert.equal(packageJson.version, "2.0.0");
+  assert.equal(packageJson.version, "2.0.1");
   assert.equal(packageLock.version, packageJson.version);
   assert.equal(packageLock.packages[""].version, packageJson.version);
   assert.equal(packageJson.engines.node, ">=22.9.0");
