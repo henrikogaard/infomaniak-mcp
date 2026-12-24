@@ -33,7 +33,8 @@ import type {
   MailUid,
   SendMessageParams,
 } from "./mail.js";
-import { ThrottledHttpClient, type HttpFetch } from "./http-client.js";
+import { ThrottledHttpClient, type HttpFetch, type HttpRequestInit } from "./http-client.js";
+import { MailSendUncertain } from "./mail-send-uncertain.js";
 import { qualifyMailUid, splitMailUid } from "./mail-uid.js";
 
 interface ApiResponse<T> {
@@ -649,20 +650,31 @@ export class MailApiService implements Partial<MailToolService> {
       action: "send",
     };
 
-    const sendResponse = await this.apiRequest<{ msg_id?: string; message_id?: string; uuid?: string }>(
-      `/mail/${encodeURIComponent(mailbox.uuid)}/draft/${encodeURIComponent(draftUuid)}`,
-      {
-        method: "PUT",
-        body: JSON.stringify(sendPayload),
-      }
-    );
-    if (sendResponse.result && sendResponse.result !== "success") {
-      throw new Error(`Failed to send email: ${JSON.stringify(sendResponse)}`);
-    }
+    const sendResponse = await this.putSend(mailbox.uuid, draftUuid, sendPayload);
 
     return {
       messageId: sendResponse.data?.msg_id ?? sendResponse.data?.message_id ?? sendResponse.data?.uuid ?? draftUuid,
     };
+  }
+
+  /**
+   * The request that sends a mail. It goes out once: after a server error or a lost answer the mail may already be on
+   * its way, so that is reported as MailSendUncertain. A 4xx answer (except 408) means the mail was not sent.
+   */
+  private async putSend(
+    mailboxUuid: string,
+    draftId: string,
+    payload: Record<string, unknown>
+  ): Promise<ApiResponse<{ msg_id?: string; message_id?: string; uuid?: string }>> {
+    try {
+      return await this.apiRequest(
+        `/mail/${encodeURIComponent(mailboxUuid)}/draft/${encodeURIComponent(draftId)}`,
+        { method: "PUT", body: JSON.stringify(payload), disableRetry: true }
+      );
+    } catch (error) {
+      if (error instanceof MailApiStatusError && error.status < 500 && error.status !== 408) throw error;
+      throw new MailSendUncertain(error);
+    }
   }
 
   async saveDraft(params: MailSaveDraftParams): Promise<MailDraftResult> {
@@ -1069,7 +1081,7 @@ export class MailApiService implements Partial<MailToolService> {
     return { bytes, headers: response.headers ?? { get: () => null } };
   }
 
-  private async apiRequest<T>(path: string, options: RequestInit = {}): Promise<ApiResponse<T>> {
+  private async apiRequest<T>(path: string, options: HttpRequestInit = {}): Promise<ApiResponse<T>> {
     const response = await this.http.fetch(`${this.baseUrl}${path}`, {
       ...options,
       headers: {
@@ -1081,7 +1093,10 @@ export class MailApiService implements Partial<MailToolService> {
     });
 
     if (!response.ok) {
-      throw new Error(`Infomaniak Mail API request failed: ${response.status} ${response.statusText}\n${await response.text()}`);
+      throw new MailApiStatusError(
+        response.status,
+        `Infomaniak Mail API request failed: ${response.status} ${response.statusText}\n${await response.text()}`
+      );
     }
 
     const payload = await response.json() as ApiResponse<T>;
@@ -1089,6 +1104,13 @@ export class MailApiService implements Partial<MailToolService> {
       throw new Error(`Infomaniak Mail API returned ${payload.result}: ${JSON.stringify(payload)}`);
     }
     return payload;
+  }
+}
+
+/** An error answer from the Mail API, with its HTTP status. */
+class MailApiStatusError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
   }
 }
 
