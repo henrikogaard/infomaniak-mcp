@@ -585,7 +585,7 @@ export function registerMailTools(server: McpServer, mail: MailToolService, opti
   registerMailTool(
     server,
     "mail_delete",
-    "Move a message to Trash. The Mail API backend moves to Trash rather than permanently purging.",
+    "Move a message to Trash. Neither backend purges it; over IMAP, a message already in Trash is refused.",
     {
       folder: z.string().describe("Folder containing the message"),
       uid: uidSchema.describe("Message UID as returned by mail listings. A uid@folderId value names its own folder and takes precedence over folder"),

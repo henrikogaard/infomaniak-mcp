@@ -672,12 +672,31 @@ export class MailService {
     }
   }
 
+  /**
+   * Moves a message to the Trash folder, like the Mail API route. IMAP `messageDelete` flags and
+   * expunges, which would remove the message for good.
+   */
   async deleteMessage(folder: string, uid: number): Promise<void> {
     const client = this.createImapClient();
     try {
       await client.connect();
+      const folders = await client.list();
+      const trash =
+        folders.find((candidate) => candidate.specialUse?.toLowerCase() === "\\trash") ??
+        folders.find((candidate) =>
+          candidate.path.toLowerCase() === "trash" || candidate.name.toLowerCase() === "trash"
+        );
+      if (!trash) {
+        throw new Error("No Trash folder was found, so the message was not deleted (it is never purged directly).");
+      }
+      if (trash.path === folder) {
+        throw new Error("The message is already in Trash. Permanent deletion is not offered; empty Trash in the mail app.");
+      }
       await client.mailboxOpen(folder);
-      await client.messageDelete(String(uid), { uid: true });
+      const moved = await client.messageMove(String(uid), trash.path, { uid: true });
+      if (!moved) {
+        throw new Error(`Message ${uid} was not found in ${folder}; nothing was moved.`);
+      }
     } finally {
       await client.logout().catch(() => {});
     }
