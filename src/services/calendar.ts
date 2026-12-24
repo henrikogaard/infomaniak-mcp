@@ -39,6 +39,7 @@ interface Attendee {
   state?: string;
   organizer?: boolean;
   className?: string;
+  optional?: boolean;
 }
 
 interface Alarm {
@@ -203,6 +204,8 @@ export class CalendarService {
     const current = await this.findEventById(eventId);
     // The event list does not return attendees, and a PUT without them removes every attendee, the
     // organizer included. Read them from the single-event endpoint and send them back unchanged.
+    // This does cause Infomaniak to send an "Event updated" email to each attendee, but that
+    // matches standard calendar behaviour: attendees should know when the event changes.
     const attendees = await this.readAttendees(eventId);
 
     const body: Record<string, unknown> = {
@@ -255,6 +258,7 @@ export class CalendarService {
         name: typeof raw.name === "string" && raw.name !== "" ? raw.name : raw.address,
         organizer,
         state: typeof raw.state === "string" ? raw.state : "NEEDS-ACTION",
+        optional: raw.optional === true,
       };
     });
   }
