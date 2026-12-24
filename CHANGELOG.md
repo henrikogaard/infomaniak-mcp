@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.0.1]
+
+### Security
+- Contacts: `contacts_create` escapes the display, first and last name in the vCard, so a line break in a name can no longer add other properties to the contact. A lone carriage return is now escaped in every field, on create and update
+- Contacts: a line separator (U+2028, U+2029 or a lone carriage return) inside a value is no longer read as another property, so a name or note cannot make a contact appear to have an email or phone it does not have
+
+### Changed
+- Contacts: names, organizations, emails and phones are read back with vCard escapes removed. `rawVCard` is unchanged
+- Calendar/kMeet: use the account's timezone instead of falling back to Europe/Zurich. Creating or updating an event, or scheduling a room without `timezone`, stops with a clear message when the profile has none
+- Calendar: listing events with a `Z` or offset time, and `meeting_brief`, now need the profile timezone. They stop with a clear message when it is not set or the token cannot read the profile
+- Calendar: a new time without an offset in `calendar_update_event` is read in the account's timezone, also when the event is stored in another one
+- Calendar: `calendar_update_event` refuses to move an event whose timezone cannot be read, or to update one with a reminder that is not a plain "minutes before" reminder unless the reminders are replaced or cleared
+- Chk: `chk_create_short_url` refuses `custom_alias`, which the API ignores
+- Mail: `mail_delete` over IMAP refuses a message that is already in Trash instead of purging it, and stops when no Trash folder is found
+
+### Fixed
+- Mail: `mail_delete` over IMAP moves the message to Trash instead of permanently deleting it
+- Calendar: times with `Z` or a UTC offset keep their moment instead of losing the offset. Updates convert new times to the timezone the event is stored in. For timed events, a `Z` or offset time on a day that does not exist is refused
+- Calendar: reminders are saved. They are sent as `alarms`, because the API ignored `reminders`, and an update that does not touch them keeps them
+- Contacts: `$` sequences in an updated value are written as they are
+- kChat: `kchat_upload_file` sends multipart form data, which the API requires
+- Chk: creating a link before Chk has been opened in the web app explains the `method_not_found` error
+
+### Known issues
+- Calendar: `calendar_update_event` does not send the attendees back, and the API then removes them from the event. This was already so in 2.0.0
+- Dependencies: `npm audit` reports the `domutils` advisories of 22 December 2026, which come in through `mailparser`. No fixed `mailparser` release exists yet
+
 ## [2.0.0]
 
 ### Changed

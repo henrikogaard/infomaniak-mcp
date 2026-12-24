@@ -12,9 +12,9 @@ For tenant/account administration, use the admin-focused companion repo: [`infom
 
 The split is intentional. If a workflow changes settings for other users, domains, hosting, organization-wide mail security, or account-level governance, it belongs in `infomaniak-admin-mcp`, not this user MCP.
 
-## Version 2.0.0
+## Version 2.0.1
 
-This branch targets `2.0.0`. Check `npm view @henrikogard/infomaniak-mcp version` for the current npm release. Until publication, use the source build below. Swiss Transfer remains experimental and hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
+This branch targets `2.0.1`. Check `npm view @henrikogard/infomaniak-mcp version` for the current npm release. Until publication, use the source build below. Swiss Transfer remains experimental and hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
 
 ### Upgrading from 1.x
 
@@ -45,7 +45,7 @@ Launch-readiness docs:
 | **Swiss Transfer** | REST API | 2 experimental | Encrypted file sharing up to 50 GB (disabled by default) |
 | **kChat** | REST API | 11 | Team chat — channels, posts, threads, file upload/attachments, team search, reactions, users, and direct messages |
 | **kMeet** | REST API | 3 | Video conferencing room management |
-| **Chk** | REST API | 4 | URL shortener with QR codes and cursor-style pages |
+| **Chk** | REST API | 4 | URL shortener with cursor-style pages |
 | **kPaste** | PrivateBin | 2 | Zero-knowledge encrypted secret sharing with confirmed local decrypt |
 | **Workflow tools** | MCP composition | 4 | Read-only aggregate tools for mail triage, sender cleanup planning, meeting briefs, and recent kDrive context |
 | **MCP Help** | MCP metadata | 1 | Self-describing capability guide for the currently advertised tools and safe workflows |
@@ -254,13 +254,13 @@ Node.js 22.9.0 or newer is required.
 After publication, run the pinned package with the following command.
 
 ```bash
-npx -y @henrikogard/infomaniak-mcp@2.0.0
+npx -y @henrikogard/infomaniak-mcp@2.0.1
 ```
 
 Or install it globally:
 
 ```bash
-npm install -g @henrikogard/infomaniak-mcp@2.0.0
+npm install -g @henrikogard/infomaniak-mcp@2.0.1
 mcp-server-infomaniak
 ```
 
@@ -668,7 +668,7 @@ Requires: `INFOMANIAK_TOKEN`
 
 | Tool | Description |
 |------|-------------|
-| `chk_create_short_url` | Create a short URL (custom alias, expiry, QR code) |
+| `chk_create_short_url` | Create a short URL (optional expiry; Infomaniak picks the code) |
 | `chk_list_short_urls` | List all your short URLs |
 | `chk_list_short_urls_page` | List one cursor-style page of short URLs without changing the legacy array-returning list tool |
 | `chk_delete_short_url` | Delete a short URL; requires exact confirmation |
@@ -952,7 +952,7 @@ Registered only when the backing service is also registered. These are read-only
 
 **"Create a short link for our event page"**
 ```
-→ chk_create_short_url (long URL → short URL + QR code)
+→ chk_create_short_url (long URL → short URL)
 ```
 
 **"How many clicks did our campaign link get?"**

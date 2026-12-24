@@ -1,6 +1,6 @@
 {
   "name": "@henrikogard/infomaniak-mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Unified MCP server for Infomaniak kSuite — kDrive, Calendar, Tasks, Mail, Contacts, kChat, kMeet, Chk, kPaste, AI Tools, and Swiss Transfer",
   "type": "module",
   "main": "dist/index.js",

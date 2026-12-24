@@ -4,7 +4,7 @@ This checklist is for launching `@henrikogard/infomaniak-mcp` as the stable user
 
 ## Release Scope
 
-Version `2.0.0` is the user productivity MCP. It includes:
+Version `2.0.1` is the user productivity MCP. It includes:
 
 - kDrive file operations, share links, versions, trash restore, comments, recents, activity, page tools, and resource-link downloads.
 - Calendar event CRUD with attendees, recurrence rules, and reminder offsets.

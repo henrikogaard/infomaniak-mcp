@@ -105,6 +105,7 @@ test("CalendarService rejects event IDs that escape the calendar route", async (
 test("CalendarService sends recurrence rules and reminder offsets when creating and updating events", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
+  let storedAlarms = [{ minutesBefore: 30, action: "EMAIL", uuid: "alarm-1" }];
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
     if (String(url).endsWith("/2/profile")) {
@@ -138,7 +139,7 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
           fullday: false,
           timezone_start: "Europe/Oslo",
           timezone_end: "Europe/Oslo",
-          alarms: [{ minutesBefore: 30, action: "EMAIL", uuid: "alarm-1" }],
+          alarms: storedAlarms,
         }],
       });
     }
@@ -184,6 +185,13 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
     assert.equal(puts.length, 3);
     assert.deepEqual(puts[1].alarms, [{ uuid: "alarm-1", type: "EMAIL", number: 30, unit: "minute" }]);
     assert.deepEqual(puts[2].alarms, []);
+
+    // An event whose alarms come back as null has no reminders to carry over, and can still be renamed.
+    storedAlarms = null;
+    await calendar.updateEvent("event-1", { title: "Renamed again" });
+    const lastPut = JSON.parse(calls.findLast((call) => call.options.method === "PUT").options.body);
+    assert.equal(lastPut.title, "Renamed again");
+    assert.equal(lastPut.alarms, undefined);
   } finally {
     globalThis.fetch = originalFetch;
   }
