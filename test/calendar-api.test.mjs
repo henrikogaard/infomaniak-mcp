@@ -45,6 +45,12 @@ test("CalendarService caches calendar discovery across event listings", async ()
   const calls = [];
   globalThis.fetch = async (url) => {
     calls.push(String(url));
+    if (String(url).endsWith("/2/profile")) {
+      return jsonResponse({
+        result: "success",
+        data: { email: "user@example.com", preferences: { timezone: { name: "Europe/Oslo" } } },
+      });
+    }
     if (String(url).endsWith("/1/calendar/pim/calendar")) {
       return jsonResponse({
         result: "success",
@@ -69,6 +75,8 @@ test("CalendarService caches calendar discovery across event listings", async ()
 
     assert.equal(calls.filter((url) => url.endsWith("/1/calendar/pim/calendar")).length, 1);
     assert.equal(calls.filter((url) => url.includes("/1/calendar/pim/event?")).length, 4);
+    // UTC times are converted with the account's timezone, which is looked up once.
+    assert.equal(calls.filter((url) => url.endsWith("/2/profile")).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }

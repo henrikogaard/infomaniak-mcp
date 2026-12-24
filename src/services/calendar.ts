@@ -1,5 +1,6 @@
 import type { Config } from "../config.js";
 import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
+import { convertWallClock, hasExplicitOffset, isValidTimezone, offsetToWallClock } from "./calendar-time.js";
 
 interface ApiResponse {
   data?: unknown;
@@ -101,6 +102,17 @@ export class CalendarService {
     return { timezone: this.timezone, email: this.userEmail };
   }
 
+  /**
+   * The Calendar API takes wall-clock times in the account's timezone. A time that names its
+   * own offset ("...Z", "...+02:00") is converted to that wall clock first, so the event lands
+   * at the moment the caller meant instead of the offset being dropped.
+   */
+  private async wallClock(value: string): Promise<string> {
+    if (!hasExplicitOffset(value)) return value;
+    const { timezone } = await this.getUserProfile();
+    return offsetToWallClock(value, timezone);
+  }
+
   async listCalendars(): Promise<Calendar[]> {
     if (this.calendarCache && this.calendarCache.expiresAt > Date.now()) {
       return this.calendarCache.calendars;
@@ -119,12 +131,14 @@ export class CalendarService {
     const calendars = calendarId
       ? [{ id: calendarId }]
       : await this.listCalendars();
+    const fromLocal = await this.wallClock(from);
+    const toLocal = await this.wallClock(to);
 
     const eventGroups = await Promise.all(calendars.map(async (cal) => {
       const res = (await this.api.get("/1/calendar/pim/event", {
         calendar_id: String(cal.id),
-        from: formatDateForApi(from),
-        to: formatDateForApi(to),
+        from: formatDateForApi(fromLocal),
+        to: formatDateForApi(toLocal),
       })) as ApiResponse;
       return (res.data ?? []) as CalendarEvent[];
     }));
@@ -162,15 +176,19 @@ export class CalendarService {
       }
     }
 
+    // A full-day event is a date, not a moment, so its date is kept as given, as in updateEvent.
+    const fullDay = params.fullDay ?? false;
+    const newTime = async (value: string) => formatDateForApi(fullDay ? value : await this.wallClock(value));
+
     const body = {
       title: params.title,
-      start: formatDateForApi(params.start),
-      end: formatDateForApi(params.end),
+      start: await newTime(params.start),
+      end: await newTime(params.end),
       description: params.description ?? "",
       freebusy: "busy",
       type: "event",
       calendar_id: calendarId,
-      fullday: params.fullDay ?? false,
+      fullday: fullDay,
       timezone_start: timezone,
       timezone_end: timezone,
       attendees: attendeeList,
@@ -202,15 +220,21 @@ export class CalendarService {
     const { timezone } = await this.getUserProfile();
     const current = await this.findEventById(eventId);
 
+    // The event keeps its own timezones, so new times are written in those, not in the account's.
+    const startZone = normalizeString(current.timezone_start, timezone, timezone);
+    const endZone = normalizeString(current.timezone_end, timezone, timezone);
+    const newTime = (value: string, eventZone: string) =>
+      current.fullday ? formatDateForApi(value) : timeInEventZone(value, timezone, eventZone);
+
     const body: Record<string, unknown> = {
       title: normalizeString(params.title ?? current.title, current.title, "Untitled"),
-      start: formatDateForApi(params.start ?? current.start),
-      end: formatDateForApi(params.end ?? current.end),
+      start: params.start ? newTime(params.start, startZone) : formatDateForApi(current.start),
+      end: params.end ? newTime(params.end, endZone) : formatDateForApi(current.end),
       description: normalizeString(params.description ?? current.description, "", ""),
       type: normalizeString(current.type, "event", "event"),
       fullday: current.fullday ?? false,
-      timezone_start: normalizeString(current.timezone_start, timezone, timezone),
-      timezone_end: normalizeString(current.timezone_end, timezone, timezone),
+      timezone_start: startZone,
+      timezone_end: endZone,
     };
 
     const freebusy = normalizeOptionalString(current.freebusy);
@@ -291,6 +315,20 @@ function formatDateForApi(dateStr: string): string {
 
   // Last resort: pass through and let the API handle it
   return dateStr;
+}
+
+/**
+ * A new time for an existing event, as wall-clock time in the event's own timezone. A value with Z
+ * or an offset names its moment; a value without one is wall-clock time in the account's timezone.
+ */
+function timeInEventZone(value: string, accountZone: string, eventZone: string): string {
+  if (!isValidTimezone(eventZone)) {
+    throw new Error(
+      `The event is stored in a timezone this server cannot read ("${eventZone}"), so nothing was changed.`,
+    );
+  }
+  if (hasExplicitOffset(value)) return offsetToWallClock(value, eventZone);
+  return convertWallClock(formatDateForApi(value), accountZone, eventZone);
 }
 
 function addMonths(date: Date, months: number): Date {
