@@ -1166,6 +1166,12 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the detailed startup, dis
 
 ## Security & Privacy
 
+Before opening a mailbox or shared drive, check who can see your client's history, which model it uses and how long that provider keeps requests. A read alone can expose other people's messages, calendar guests or filenames. Start with metadata and enable only the tools you need.
+
+The default temporary resource registry gives entries a one-hour lifetime and checks for expired entries during use. Files may remain after an interruption. Check your temporary directory separately from chat history and any copies you saved. If you enable auditing, timestamps, tool names, resource IDs and filtered arguments can reach standard error or the configured log file. Limit access to captured diagnostics and set a deletion schedule.
+
+The [MIT license](LICENSE) covers this software. Your configured services and AI client have their own terms. Use fictional examples in issue reports and remove private links, tokens and attachments.
+
 - The server runs as a local stdio process. Authentication goes to the configured services. Tool inputs may include message text, files and recipient addresses.
 - Your MCP client can forward tool results to its model provider. Check the client’s data settings before working with private content.
 - Large downloads and attachments may be saved as temporary files. Protect access to that directory and any audit logs you enable.
