@@ -40,6 +40,7 @@ interface Attendee {
   state?: string;
   organizer?: boolean;
   className?: string;
+  optional?: boolean;
 }
 
 interface Alarm {
@@ -219,6 +220,11 @@ export class CalendarService {
     const path = `/1/calendar/pim/event/${apiPathSegment(eventId)}`;
     const { timezone } = await this.getUserProfile();
     const current = await this.findEventById(eventId);
+    // The event list does not return attendees, and a PUT without them removes every attendee, the
+    // organizer included. Read them from the single-event endpoint and send them back unchanged.
+    // This does cause Infomaniak to send an "Event updated" email to each attendee, but that
+    // matches standard calendar behaviour: attendees should know when the event changes.
+    const attendees = await this.readAttendees(eventId);
 
     // The event keeps its own timezones, so new times are written in those, not in the account's.
     const startZone = normalizeString(current.timezone_start, timezone, timezone);
@@ -239,6 +245,7 @@ export class CalendarService {
 
     const freebusy = normalizeOptionalString(current.freebusy);
     if (freebusy !== undefined) body.freebusy = freebusy;
+    if (attendees.length > 0) body.attendees = attendees;
     addRecurrenceAndReminders(body, {
       recurrenceRule: params.recurrenceRule,
       clearRecurrence: params.clearRecurrence,
@@ -250,6 +257,34 @@ export class CalendarService {
 
     const res = (await this.api.put(path, body)) as ApiResponse;
     return res.data as CalendarEvent;
+  }
+
+  /** The event's attendees in the shape the create and update calls take. Throws rather than lose one. */
+  private async readAttendees(eventId: string): Promise<Attendee[]> {
+    const stopped = `Could not read the attendees of event ${eventId}, so it was not updated (an update without them would remove them).`;
+    let event: { attendees?: unknown } | undefined;
+    try {
+      const res = (await this.api.get(`/1/calendar/pim/event/${apiPathSegment(eventId)}`)) as ApiResponse;
+      event = res.data as typeof event;
+    } catch (error) {
+      throw new Error(stopped, { cause: error });
+    }
+    if (!event) throw new Error(stopped);
+    if (event.attendees == null) return [];
+    if (!Array.isArray(event.attendees)) throw new Error(stopped);
+    return event.attendees.map((entry: unknown): Attendee => {
+      const raw = entry as Record<string, unknown> | null;
+      if (typeof raw?.address !== "string" || raw.address === "") throw new Error(stopped);
+      const organizer = raw.organizer === true;
+      return {
+        address: raw.address,
+        className: organizer ? "Organizer" : "Attendee",
+        name: typeof raw.name === "string" && raw.name !== "" ? raw.name : raw.address,
+        organizer,
+        state: typeof raw.state === "string" ? raw.state : "NEEDS-ACTION",
+        optional: raw.optional === true,
+      };
+    });
   }
 
   private async findEventById(eventId: string): Promise<CalendarEvent> {

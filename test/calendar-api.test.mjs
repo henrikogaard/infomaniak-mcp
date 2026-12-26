@@ -143,6 +143,9 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
         }],
       });
     }
+    if (String(url).endsWith("/1/calendar/pim/event/event-1") && (options.method ?? "GET") === "GET") {
+      return jsonResponse({ result: "success", data: { id: "event-1", attendees: [] } });
+    }
     if (String(url).endsWith("/1/calendar/pim/event/event-1") && options.method === "PUT") {
       return jsonResponse({ result: "success", data: { id: "event-1", title: "Updated standup" } });
     }
