@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 import { CalendarService } from "../dist/services/calendar.js";
+import { registerCalendarTools } from "../dist/tools/calendar.js";
 
 function jsonResponse(body, ok = true, status = 200, statusText = "OK") {
   return {
@@ -93,6 +95,7 @@ test("CalendarService rejects event IDs that escape the calendar route", async (
   try {
     const calendar = new CalendarService(makeConfig());
     for (const id of ["../other", "part/part", "event?view=1"]) {
+      await assert.rejects(() => calendar.getEvent(id), /safe Infomaniak API path/);
       await assert.rejects(() => calendar.deleteEvent(id), /safe Infomaniak API path/);
       await assert.rejects(() => calendar.updateEvent(id, {}), /safe Infomaniak API path/);
     }
@@ -100,6 +103,116 @@ test("CalendarService rejects event IDs that escape the calendar route", async (
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+function creationFixture(t, calendars = [{ id: "work" }], post) {
+  const profile = { email: "me@example.test", preferences: { timezone: { name: "UTC" } } };
+  const posts = [];
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    calls.push(path);
+    if (path === "/2/profile") return Response.json({ data: profile });
+    if (path === "/1/calendar/pim/calendar") return Response.json({ data: { calendars } });
+    assert.equal(path, "/1/calendar/pim/event");
+    assert.equal(options.method, "POST");
+    posts.push(JSON.parse(options.body));
+    return post?.() ?? Response.json({ data: { id: 42 } });
+  });
+  let create;
+  registerCalendarTools({
+    registerTool(name, config, callback) {
+      if (name === "calendar_create_event") {
+        const input = z.object(config.inputSchema);
+        create = (args = {}) => callback(input.parse({ title: "Planning", start: "2026-12-08T09:00", end: "2026-12-08T10:00", ...args }));
+      }
+    },
+  }, new CalendarService(makeConfig()), { strictExternalSend: true });
+  return { create, posts, profile, calls };
+}
+
+test("creation honors an explicit calendar, then the marked default even when it is not first", async (t) => {
+  const { create, posts, calls } = creationFixture(t, [{ id: "shared" }, { id: 0, default: true }]);
+  await create({ calendar_id: "personal" });
+  assert.deepEqual(calls, ["/2/profile", "/1/calendar/pim/event"]);
+  await create({ calendar_id: 23 });
+  await create();
+  assert.deepEqual(posts.map((body) => body.calendar_id), ["personal", "23", "0"]);
+});
+
+test("creation falls back to the first calendar only when none is marked as default", async (t) => {
+  const { create, posts } = creationFixture(t, [{ id: "first" }, { id: "second" }]);
+  await create();
+  assert.equal(posts[0].calendar_id, "first");
+});
+
+test("an empty calendar list stops creation before the POST", async (t) => {
+  const { create, posts } = creationFixture(t, []);
+  const result = await create();
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /calendar_id/);
+  assert.equal(posts.length, 0);
+});
+
+test("a broken default never redirects a meeting to the first shared calendar", async (t) => {
+  const { create, posts } = creationFixture(t, [{ id: "shared" }, { default: true }]);
+  const result = await create();
+  assert.equal(result.isError, true);
+  assert.equal(posts.length, 0);
+});
+
+test("strict invites require the submitted addresses and include the organizer once", async (t) => {
+  const { create, posts, profile, calls } = creationFixture(t);
+  profile.email = " Me@example.test ";
+  const attendees = ["me@example.test", "guest@example.test", "ME@example.test", "Guest@example.test"];
+  const refusal = await create({ attendees, confirmation: "SEND CALENDAR INVITE TO guest@example.test" });
+  assert.equal(refusal.isError, true);
+  assert.deepEqual(calls, []);
+  await create({ attendees, confirmation: `SEND CALENDAR INVITE TO ${attendees.join(",")}` });
+  assert.deepEqual(posts[0].attendees.map(({ address, organizer, state }) => [address, organizer, state]), [
+    ["Me@example.test", true, "ACCEPTED"],
+    ["guest@example.test", false, "NEEDS-ACTION"],
+  ]);
+  assert.equal(posts[0].notifyAttendees, true);
+  await create({ attendees: ["me@example.test"], confirmation: "SEND CALENDAR INVITE TO me@example.test" });
+  assert.deepEqual(posts[1].attendees, [posts[0].attendees[0]]);
+  assert.equal(posts[1].notifyAttendees, false);
+});
+
+test("a missing organizer allows solo events but blocks invites until the profile has a valid email", async (t) => {
+  const { create, posts, profile } = creationFixture(t);
+  delete profile.email;
+  await create();
+  assert.deepEqual(posts[0].attendees, []);
+  assert.equal(posts[0].notifyAttendees, false);
+  const invite = { attendees: ["guest@example.test"], confirmation: "SEND CALENDAR INVITE TO guest@example.test" };
+  for (const email of [undefined, "   ", "invalid"]) {
+    profile.email = email;
+    const result = await create(invite);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /organizer email/);
+  }
+  assert.equal(posts.length, 1);
+  profile.email = "me@example.test";
+  await create(invite);
+  assert.equal(posts[1].attendees[0].address, profile.email);
+  assert.equal(posts[1].notifyAttendees, true);
+});
+
+test("failed invites report a safe error without retrying the POST or returning provider details", async (t) => {
+  const responses = [
+    Response.json({ message: "private details" }, { status: 503 }),
+    Response.json({ result: "error", data: { id: 42, message: "private details" } }),
+    Response.json({ data: {} }),
+  ];
+  const { create, posts } = creationFixture(t, undefined, () => responses.shift());
+  for (const reason of [/HTTP 503/, /not confirmed/, /not confirmed/]) {
+    const result = await create({ attendees: ["guest@example.test"], confirmation: "SEND CALENDAR INVITE TO guest@example.test" });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, reason);
+    assert.doesNotMatch(JSON.stringify(result), /private details/);
+  }
+  assert.equal(posts.length, 3);
 });
 
 test("CalendarService sends recurrence rules and reminder offsets when creating and updating events", async () => {

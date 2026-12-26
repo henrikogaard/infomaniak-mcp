@@ -37,7 +37,7 @@ Launch-readiness docs:
 | Service | Protocol | Tools | Description |
 |---------|----------|-------|-------------|
 | **kDrive** | REST API | 28 | Cloud storage — files plus scoped search, real cursor pages, sharing invitations, shared-with-me, share links, versions, trash restore, comments, recents, and activity |
-| **Calendar** | REST API | 5 | Calendar management — list, create, update, delete events with recurrence and reminders |
+| **Calendar** | REST API | 6 | List calendars and events, inspect guests and responses, and manage events with recurrence and reminders |
 | **Tasks** | CalDAV | 8 | Task management — list, search, view, create, update, complete, delete VTODO tasks |
 | **Mail** | Mail API + IMAP/SMTP fallback | 26 | Email — query/list mailboxes, metadata-first reads, search, send, native API attachments/draft attachments, folder management, bulk cleanup, spam cleanup, filters, and API-backed move/delete/flag |
 | **Contacts** | CardDAV | 8 | Address book — fast query, list, search, get, create, update, delete contacts with multiple emails/phones |
@@ -183,7 +183,7 @@ The server intentionally degrades by service. A partially configured setup is st
 | `INFOMANIAK_TOKEN` + `AI_PRODUCT_ID` | Euria AI tools |
 | `INFOMANIAK_TOKEN` + `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` | Experimental Swiss Transfer tools |
 
-With all stable credentials configured, the server currently advertises 100 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
+With all stable credentials configured, this source build advertises 105 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
 
 Set `INFOMANIAK_READONLY=1` when you want a safer, smaller tool surface. In that mode, the server still registers prompts and resources, but only tools explicitly annotated as read-only are advertised through `tools/list`; send, create, update, delete, upload, and other mutating tools are hidden.
 
@@ -505,14 +505,23 @@ Requires: `INFOMANIAK_TOKEN`
 | Tool | Description |
 |------|-------------|
 | `calendar_list_calendars` | List all available calendars |
-| `calendar_list_events` | List events in a date range (ISO 8601 dates) |
-| `calendar_create_event` | Create a new event with optional attendees, RRULE recurrence, and reminder offsets |
+| `calendar_list_events` | Find events and their IDs in a date range (ISO 8601 dates) |
+| `calendar_get_event` | Read a single event by `event_id`, including guest responses when available |
+| `calendar_create_event` | Create an event on the default calendar or a specified `calendar_id`, with optional guests, RRULE recurrence, and reminder offsets |
 | `calendar_update_event` | Edit an event and keep its attendees. Change or clear recurrence and reminders. Set `notify_attendees` to request update emails. |
 | `calendar_delete_event` | Delete a calendar event; requires exact confirmation |
+
+#### Creating a meeting
+
+An explicit `calendar_id` takes precedence. Otherwise the server uses the calendar marked as default, falling back to the first calendar only if none is marked. Creation stops if the selected calendar has no usable ID.
+
+Inviting guests requires an organizer email in your Infomaniak profile. In strict mode confirm the addresses in the order supplied, for example `SEND CALENDAR INVITE TO ada@example.com,sam@example.com`. The server includes the organizer once and requests invitations only when there are other guests. You can create a solo event without a profile email.
 
 #### Updating a meeting with guests
 
 These safeguards are in the source build. The published 2.0.1 package can remove guests on update. Avoid editing meetings with guests on that version.
+
+Use `calendar_list_events` to find the ID, then `calendar_get_event` to review the meeting. For example, pass `{"event_id":42}`. If the provider omits `attendees`, the guest list is unknown and edits are blocked. An empty array means the provider returned no attendees.
 
 Infomaniak can email guests even for a description change. By default the server requests no email, using the [official Calendar MCP's notification flags](https://github.com/Infomaniak/mcp-server-calendar/blob/242699f0c49daeec6327fc89c38bf253c8b72bfe/src/calendar-client.ts#L221-L270). A guest's calendar may stay out of date without an email. Set `notify_attendees: true` when guests should receive the change.
 
@@ -806,6 +815,7 @@ Registered only when the backing service is also registered. These are read-only
 **"Reschedule tomorrow's standup to 10am"**
 ```
 → calendar_list_events (tomorrow)
+→ calendar_get_event (check the meeting and its guests)
 → calendar_update_event (change start/end times, set notify_attendees to true to email guests)
 → If confirmation is required, review the guest list and repeat with the exact phrase
 ```
@@ -894,8 +904,9 @@ Registered only when the backing service is also registered. These are read-only
 → kdrive_search (find the audio file)
 → kdrive_download_file (get the audio as base64)
 → ai_transcribe (Whisper transcription, all on Swiss infra)
-→ calendar_list_events (yesterday — get meeting + attendees)
-→ mail_send (email transcript to all attendees)
+→ calendar_list_events (find yesterday's meeting)
+→ calendar_get_event (review attendees and confirm recipients)
+→ mail_send (email the transcript to the confirmed recipients)
 ```
 
 **"Share the presentation with the client securely"**

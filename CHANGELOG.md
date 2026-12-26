@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- `calendar_get_event` reads one event by ID, including guest responses when available.
+
 ### Fixed
+- Calendar creation respects the default calendar, includes the organizer only once and stops invitations when the profile lacks a valid organizer email. Solo events still work without a profile email.
 - Calendar updates keep attendee records, location, privacy and meeting details. An incomplete or invalid attendee list stops the update.
 
 ### Changed

@@ -58,9 +58,15 @@ function fixture(t, { strictExternalSend = true, get, put } = {}) {
     return put?.() ?? Response.json({ result: "success", data: { id: 42 } });
   });
 
-  let update;
+  let read, update;
   registerCalendarTools({
     registerTool(name, config, callback) {
+      if (name === "calendar_get_event") {
+        assert.equal(config.annotations.readOnlyHint, true);
+        assert.equal(config.annotations.destructiveHint, false);
+        assert.ok(config.outputSchema);
+        read = (id = "42") => callback({ event_id: config.inputSchema.event_id.parse(id) });
+      }
       if (name === "calendar_update_event") {
         assert.ok(config.inputSchema.notify_attendees);
         assert.ok(config.inputSchema.confirmation);
@@ -68,8 +74,44 @@ function fixture(t, { strictExternalSend = true, get, put } = {}) {
       }
     },
   }, new CalendarService({ infomaniakToken: "fixture" }), { strictExternalSend });
-  return { update, puts, calls };
+  return { read, update, puts, calls };
 }
+
+test("calendar_get_event reads one event without profile or calendar discovery and marks external content", async (t) => {
+  const detail = { ...event, attachments: [{ id: "file-1" }], location: "Room 1", private: true };
+  const { read, calls } = fixture(t, { get: () => Response.json({ data: detail }) });
+  const result = await read(42);
+  assert.deepEqual(calls, ["GET /1/calendar/pim/event/42"]);
+  assert.deepEqual(result.structuredContent, detail);
+  assert.deepEqual(JSON.parse(result.content[0].text), detail);
+  const meta = result._meta["infomaniak/untrustedContent"];
+  assert.equal(meta.source, "calendar");
+  assert.ok(meta.fields.includes("attendees") && meta.fields.includes("attachments"));
+});
+
+test("calendar_get_event distinguishes absent guest information from an empty list", async (t) => {
+  let attendees;
+  const { read } = fixture(t, { get: () => Response.json({ data: { ...event, attendees } }) });
+  assert.equal("attendees" in (await read()).structuredContent, false);
+  attendees = [];
+  assert.deepEqual((await read()).structuredContent.attendees, []);
+});
+
+test("calendar_get_event rejects unrelated, invalid and failed reads without returning private data", async (t) => {
+  let response;
+  const { read } = fixture(t, { get: () => response });
+  for (response of [
+    Response.json({ data: { ...event, id: 43 } }),
+    Response.json({ data: { ...event, end: null } }),
+    Response.json({ result: "error", data: event }),
+    Response.json({ message: "private details" }, { status: 403 }),
+  ]) {
+    const result = await read();
+    assert.equal(result.isError, true);
+    assert.doesNotMatch(JSON.stringify(result), /private details|Planning|guest@example.test/);
+    assert.match(result.content[0].text, response.ok ? /incomplete or invalid/ : /HTTP 403/);
+  }
+});
 
 test("a title-only edit uses one detail read and preserves the entire attendee list and event metadata", async (t) => {
   const detail = {

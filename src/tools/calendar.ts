@@ -1,12 +1,12 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CalendarService } from "../services/calendar.js";
+import { calendarEventSchema, calendarIdSchema, type CalendarService } from "../services/calendar.js";
 import { textResult, jsonResult, withUntrustedContent } from "../tool-handler.js";
 import { arrayOutputSchema, destructiveTool, mutatingTool, objectOutputSchema, readOnlyTool, registerStructuredTool, requireConfirmation, requireExternalConfirmationForRecipients, textOutputSchema, type ToolRegistrationOptions } from "./register.js";
 
 const calendarEventArrayOutputSchema = {
   data: z.array(z.object({
-    id: z.union([z.string(), z.number()]),
+    id: calendarEventSchema.shape.id,
     title: z.string(),
   }).passthrough()),
 };
@@ -28,7 +28,7 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
   registerStructuredTool(
     server,
     "calendar_list_events",
-    "List calendar events in a date range. Dates should be ISO 8601 format.",
+    "List calendar events in an ISO 8601 date range. Use calendar_get_event with an event ID for guest details.",
     {
       from: z.string().describe("Start date/time (ISO 8601, e.g. 2025-01-15T09:00:00)"),
       to: z.string().describe("End date/time (ISO 8601, e.g. 2025-01-15T18:00:00)"),
@@ -44,6 +44,21 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
 
   registerStructuredTool(
     server,
+    "calendar_get_event",
+    "Read one event by ID, including attendees and their responses when available. An omitted attendee list means guest information is unavailable.",
+    {
+      event_id: calendarIdSchema.describe("Event ID from calendar_list_events"),
+    },
+    readOnlyTool,
+    async ({ event_id }) => {
+      const event = await calendar.getEvent(String(event_id));
+      return withUntrustedContent(jsonResult(event), "calendar", ["title", "description", "location", "attendees", "attachments", "meet_room_url"]);
+    },
+    calendarEventSchema
+  );
+
+  registerStructuredTool(
+    server,
     "calendar_create_event",
     "Create a new calendar event. When attendees are present, invitations are sent and STRICT_CONFIRM_EXTERNAL_SEND requires exact confirmation: SEND CALENDAR INVITE TO <comma-separated attendees>.",
     {
@@ -51,8 +66,8 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
       start: z.string().describe("Start date/time (ISO 8601)"),
       end: z.string().describe("End date/time (ISO 8601)"),
       description: z.string().optional().describe("Event description"),
-      calendar_id: z.string().optional().describe("Calendar ID (uses default if omitted)"),
-      attendees: z.array(z.string()).optional().describe("List of attendee email addresses"),
+      calendar_id: calendarIdSchema.optional().describe("Calendar ID (uses default if omitted)"),
+      attendees: z.array(z.string().trim().pipe(z.email())).optional().describe("Guest email addresses. The organizer is included automatically when inviting guests."),
       full_day: z.boolean().optional().describe("Is this a full-day event?"),
       rrule: z.string().optional().describe("Optional iCalendar recurrence rule, e.g. FREQ=WEEKLY;BYDAY=MO,WE,FR or RRULE:FREQ=DAILY;COUNT=5"),
       reminder_minutes: z.array(z.number().int().min(0)).optional().describe("Optional reminder offsets in minutes before the event, e.g. [10, 60]"),
@@ -63,13 +78,13 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
       requireExternalConfirmationForRecipients(options, confirmation, attendees, "SEND CALENDAR INVITE TO");
       const event = await calendar.createEvent({
         title, start, end, description,
-        calendarId: calendar_id,
+        calendarId: calendar_id === undefined ? undefined : String(calendar_id),
         attendees,
         fullDay: full_day,
         recurrenceRule: rrule,
         reminderMinutes: reminder_minutes,
       });
-      return jsonResult(event);
+      return withUntrustedContent(jsonResult(event), "calendar", ["title", "description", "attendees"]);
     },
     objectOutputSchema
   );

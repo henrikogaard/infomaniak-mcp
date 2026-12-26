@@ -61,7 +61,7 @@ Expected:
 - `resources/templates/list` succeeds.
 - `infomaniak_help` is advertised.
 - `infomaniak_temp_file` resource template is advertised.
-- Tool count depends on credentials and filters. With all stable services configured, expect 100 tools and 3 prompts. Swiss Transfer adds 2 tools only when explicitly enabled.
+- Tool count depends on credentials and filters. With all stable services configured, expect 105 tools and 3 prompts. Swiss Transfer adds 2 tools only when explicitly enabled.
 
 ## Non-Destructive Smoke
 

@@ -191,7 +191,7 @@ function suggestedWorkflows(toolNames: Set<string>) {
     workflows.push({
       name: "Prepare a meeting brief",
       services: ["calendar", "contacts", "workflows"],
-      steps: ["meeting_brief", "calendar_list_events or contacts_query for extra detail"],
+      steps: ["meeting_brief", "calendar_get_event for guests", "contacts_query for contact details"],
       safety: "Read-only aggregation.",
     });
   }
@@ -285,6 +285,7 @@ const TOOL_USE_HINTS: Record<string, string> = {
   kdrive_search: "Use when the user knows a file/folder name or content term.",
   kdrive_download_file: "Use after kdrive_get_file/search/list when file contents are needed; large files return resource links.",
   calendar_list_events: "Use to inspect a date range before creating, updating, deleting, or briefing meetings.",
+  calendar_get_event: "Use the event ID to check attendees, responses, and meeting details before an edit. Missing attendees mean guest information is unavailable.",
   meeting_brief: "Use for a compact read-only briefing over upcoming events, contacts, and recent mail context.",
   calendar_create_event: "Use when the user asks to create a calendar event; supports attendees, RRULE, and reminders.",
   calendar_update_event: "Use to edit an event or clear recurrence or reminders. Guests may receive email. Set notify_attendees=true to request an update email.",
@@ -322,7 +323,8 @@ const NEXT_TOOL_HINTS: Record<string, string[]> = {
   kdrive_recent_context: ["kdrive_search", "kdrive_get_file", "kdrive_download_file"],
   kdrive_get_file: ["kdrive_download_file", "kdrive_get_share_link", "kdrive_list_versions"],
   calendar_list_calendars: ["calendar_list_events", "calendar_create_event"],
-  calendar_list_events: ["meeting_brief", "calendar_update_event", "calendar_delete_event"],
+  calendar_list_events: ["calendar_get_event", "meeting_brief"],
+  calendar_get_event: ["calendar_update_event", "calendar_delete_event"],
   contacts_query: ["contacts_get", "contacts_update", "contacts_create"],
   contacts_search: ["contacts_get", "contacts_update"],
   contacts_get: ["contacts_update", "contacts_delete"],

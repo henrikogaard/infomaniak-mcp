@@ -9,8 +9,9 @@ interface ApiResponse {
 }
 
 interface Calendar {
-  id: string;
+  id: string | number;
   name: string;
+  default?: boolean;
   color?: string;
   [key: string]: unknown;
 }
@@ -31,8 +32,10 @@ const alarmSchema = z.object({
   uuid: z.string().nullish(),
 });
 
-const eventSchema = z.looseObject({
-  id: z.union([z.string(), z.number()]),
+export const calendarIdSchema = z.union([z.string().trim().min(1), z.int()]);
+
+export const calendarEventSchema = z.looseObject({
+  id: z.union([z.string().min(1), z.int()]),
   title: z.string(),
   start: z.string().min(1),
   end: z.string().min(1),
@@ -49,9 +52,10 @@ const eventSchema = z.looseObject({
   // Other alarm formats may still be explicitly cleared or replaced.
   alarms: z.array(z.unknown()).nullish(),
 });
-const eventForUpdateSchema = eventSchema.required({ attendees: true });
+// A successful POST can return just the new ID. Keep any other fields it includes.
+const createdEventSchema = calendarEventSchema.pick({ id: true });
 
-type CalendarEvent = z.infer<typeof eventSchema>;
+type CalendarEvent = z.infer<typeof calendarEventSchema>;
 type Attendee = z.infer<typeof attendeeSchema>;
 
 /** A reminder as the create and update calls take it. It is not the shape the API returns (see Alarm). */
@@ -78,8 +82,9 @@ export class CalendarService {
    * than guessed: a wrong default (this used to be Europe/Zurich) silently moves events and free windows by hours.
    * Same rule as kmeet_schedule_room.
    */
-  private async getUserProfile(): Promise<{ timezone: string; email: string }> {
-    if (this.timezone !== null && this.userEmail !== null) {
+  private async getUserProfile(requireEmail = false): Promise<{ timezone: string; email: string }> {
+    // A cached timezone is enough for solo events. Recheck a missing email before inviting guests.
+    if (this.timezone !== null && this.userEmail !== null && (!requireEmail || this.userEmail)) {
       return { timezone: this.timezone, email: this.userEmail };
     }
     const howToContinue =
@@ -103,7 +108,10 @@ export class CalendarService {
       );
     }
     this.timezone = name.trim();
-    this.userEmail = typeof profile.email === "string" ? profile.email : "";
+    this.userEmail = z.string().trim().pipe(z.email()).safeParse(profile.email).data ?? "";
+    if (requireEmail && !this.userEmail) {
+      throw new Error("Inviting guests requires a valid organizer email in your Infomaniak profile. No event was created.");
+    }
     return { timezone: this.timezone, email: this.userEmail };
   }
 
@@ -123,11 +131,16 @@ export class CalendarService {
       return this.calendarCache.calendars;
     }
 
-    const res = (await this.api.get(
-      "/1/calendar/pim/calendar"
-    )) as ApiResponse;
-    const data = (res.data ?? {}) as { calendars?: Calendar[] };
-    const calendars = data.calendars ?? [];
+    let res: ApiResponse;
+    try {
+      res = (await this.api.get("/1/calendar/pim/calendar")) as ApiResponse;
+    } catch (error) {
+      throw new Error(`Could not list calendars (${apiFailureReason(error)}).`, { cause: error });
+    }
+    const calendars = (res?.data as { calendars?: Calendar[] } | undefined)?.calendars;
+    if (res?.result === "error" || !Array.isArray(calendars)) {
+      throw new Error("The provider did not return a calendar list.");
+    }
     this.calendarCache = { calendars, expiresAt: Date.now() + this.calendarCacheMs };
     return calendars;
   }
@@ -151,6 +164,20 @@ export class CalendarService {
     return eventGroups.flat();
   }
 
+  async getEvent(eventId: string): Promise<CalendarEvent> {
+    return this.readEvent(`/1/calendar/pim/event/${apiPathSegment(eventId)}`, eventId);
+  }
+
+  private async defaultCalendarId(): Promise<string> {
+    const calendars = await this.listCalendars();
+    const selected = calendars.find((calendar) => calendar?.default === true) ?? calendars[0];
+    const id = calendarIdSchema.safeParse(selected?.id);
+    if (!id.success) {
+      throw new Error("No usable default calendar was found. Specify calendar_id. No event was created.");
+    }
+    return String(id.data);
+  }
+
   async createEvent(params: {
     title: string;
     start: string;
@@ -161,23 +188,21 @@ export class CalendarService {
     fullDay?: boolean;
     recurrenceRule?: string;
     reminderMinutes?: number[];
-  }): Promise<CalendarEvent> {
-    const { timezone, email } = await this.getUserProfile();
-    const calendars = await this.listCalendars();
-    const calendarId = params.calendarId ?? String(calendars[0]?.id);
+  }): Promise<z.infer<typeof createdEventSchema>> {
+    const attendees = params.attendees ?? [];
+    const { timezone, email } = await this.getUserProfile(attendees.length > 0);
+    const calendarId = params.calendarId ?? await this.defaultCalendarId();
 
-    const attendeeList: Attendee[] = [
-      { address: email, className: "Organizer", name: email, organizer: true, state: "ACCEPTED" },
-    ];
-    if (params.attendees) {
-      for (const addr of params.attendees) {
-        attendeeList.push({
-          address: addr,
-          className: "Attendee",
-          name: addr,
-          organizer: false,
-          state: "NEEDS-ACTION",
-        });
+    const attendeeList: Attendee[] = [];
+    if (attendees.length > 0) {
+      attendeeList.push({ address: email, className: "Organizer", name: email, organizer: true, state: "ACCEPTED" });
+      const included = new Set([email.toLowerCase()]);
+      for (const attendee of attendees) {
+        const address = attendee.trim();
+        const key = address.toLowerCase();
+        if (included.has(key)) continue;
+        included.add(key);
+        attendeeList.push({ address, className: "Attendee", name: address, organizer: false, state: "NEEDS-ACTION" });
       }
     }
 
@@ -197,14 +222,24 @@ export class CalendarService {
       timezone_start: timezone,
       timezone_end: timezone,
       attendees: attendeeList,
+      notifyAttendees: attendeeList.length > 1,
     };
     addRecurrenceAndReminders(body, {
       recurrenceRule: params.recurrenceRule,
       reminderMinutes: params.reminderMinutes,
     });
 
-    const res = (await this.api.post("/1/calendar/pim/event", body)) as ApiResponse;
-    return res.data as CalendarEvent;
+    let res: ApiResponse;
+    try {
+      res = (await this.api.post("/1/calendar/pim/event", body)) as ApiResponse;
+    } catch (error) {
+      throw new Error(`Calendar creation failed (${apiFailureReason(error)}). Check the calendar before retrying.`, { cause: error });
+    }
+    const created = createdEventSchema.safeParse(res?.data);
+    if (res?.result === "error" || !created.success) {
+      throw new Error("Calendar creation was not confirmed. Check the calendar before retrying.");
+    }
+    return created.data;
   }
 
   async deleteEvent(eventId: string): Promise<void> {
@@ -226,7 +261,10 @@ export class CalendarService {
     const { timezone, email } = await this.getUserProfile();
     // Use one snapshot for confirmation and the PUT. A list result may be a
     // particular occurrence of a series and does not include the attendees.
-    const current = await this.readEventForUpdate(path, eventId);
+    const current = await this.readEvent(path, eventId);
+    if (!current.attendees) {
+      throw new Error("The event details or attendee list are incomplete or invalid. Nothing was changed.");
+    }
     const recipients = current.attendees
       .map(({ address }) => address)
       .filter((address) => address.toLowerCase() !== email.trim().toLowerCase());
@@ -280,14 +318,14 @@ export class CalendarService {
     return res.data as CalendarEvent;
   }
 
-  private async readEventForUpdate(path: string, eventId: string) {
+  private async readEvent(path: string, eventId: string) {
     let res: ApiResponse;
     try {
       res = (await this.api.get(path)) as ApiResponse;
     } catch (error) {
       throw new Error(`Could not read the event (${apiFailureReason(error)}). Nothing was changed.`, { cause: error });
     }
-    const event = eventForUpdateSchema.safeParse(res?.data);
+    const event = calendarEventSchema.safeParse(res?.data);
     if (res?.result === "error" || !event.success || String(event.data.id) !== eventId) {
       throw new Error("The event details or attendee list are incomplete or invalid. Nothing was changed.");
     }

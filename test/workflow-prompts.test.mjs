@@ -39,6 +39,7 @@ test("workflow prompts guide agents toward fast read-heavy mail and calendar pat
   });
   const meetingText = meeting.messages.map((message) => message.content.text).join("\n");
   assert.match(meetingText, /calendar_list_events/);
+  assert.match(meetingText, /calendar_get_event/);
   assert.match(meetingText, /contacts_search/);
 
   const cleanup = await server.prompts.get("organize_sender_cleanup").callback({
