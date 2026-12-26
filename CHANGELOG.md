@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Calendar updates keep attendee records, location, privacy and meeting details. An incomplete or invalid attendee list stops the update.
+
+### Changed
+- `calendar_update_event` requests no email by default. Set `notify_attendees: true` to request email. Strict mode requires exact confirmation for both kinds of edits when other attendees are present.
+
 ## [2.0.1]
 
 ### Security

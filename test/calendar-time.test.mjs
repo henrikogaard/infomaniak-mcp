@@ -95,10 +95,14 @@ test("CalendarService converts times with an offset to the account's wall clock 
       return jsonResponse({ result: "success", data: { id: "event-1", title: "Call" } });
     }
     if (href.includes("/1/calendar/pim/event?")) {
+      return jsonResponse({ result: "success", data: [] });
+    }
+    if (href.endsWith("/1/calendar/pim/event/event-1") && (options.method ?? "GET") === "GET") {
       return jsonResponse({
         result: "success",
-        data: [{
+        data: {
           id: "event-1",
+          attendees: [],
           title: "Call",
           start: "2026-12-20 16:00:00",
           end: "2026-12-20 16:30:00",
@@ -107,11 +111,8 @@ test("CalendarService converts times with an offset to the account's wall clock 
           fullday: false,
           timezone_start: "Europe/Oslo",
           timezone_end: "Europe/Oslo",
-        }],
+        },
       });
-    }
-    if (href.endsWith("/1/calendar/pim/event/event-1") && (options.method ?? "GET") === "GET") {
-      return jsonResponse({ result: "success", data: { id: "event-1", attendees: [] } });
     }
     if (href.endsWith("/1/calendar/pim/event/event-1") && options.method === "PUT") {
       return jsonResponse({ result: "success", data: { id: "event-1", title: "Call" } });
@@ -181,12 +182,6 @@ async function updateEvent(event, changes) {
         result: "success",
         data: { email: "user@example.com", preferences: { timezone: { name: "America/Los_Angeles" } } },
       });
-    }
-    if (href.endsWith("/1/calendar/pim/calendar")) {
-      return jsonResponse({ result: "success", data: { calendars: [{ id: "cal-1", name: "Work" }] } });
-    }
-    if (href.includes("/1/calendar/pim/event?")) {
-      return jsonResponse({ result: "success", data: [event] });
     }
     if (href.endsWith("/1/calendar/pim/event/event-1") && method === "GET") {
       return jsonResponse({ result: "success", data: { ...event, attendees: [] } });

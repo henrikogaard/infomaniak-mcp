@@ -126,11 +126,12 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
     if (String(url).endsWith("/1/calendar/pim/event") && options.method === "POST") {
       return jsonResponse({ result: "success", data: { id: "event-1", title: "Standup" } });
     }
-    if (String(url).includes("/1/calendar/pim/event?")) {
+    if (String(url).endsWith("/1/calendar/pim/event/event-1") && (options.method ?? "GET") === "GET") {
       return jsonResponse({
         result: "success",
-        data: [{
+        data: {
           id: "event-1",
+          attendees: [],
           title: "Standup",
           start: "2026-06-10 09:00:00",
           end: "2026-06-10 09:15:00",
@@ -140,7 +141,7 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
           timezone_start: "Europe/Oslo",
           timezone_end: "Europe/Oslo",
           alarms: storedAlarms,
-        }],
+        },
       });
     }
     if (String(url).endsWith("/1/calendar/pim/event/event-1") && options.method === "PUT") {
@@ -192,6 +193,16 @@ test("CalendarService sends recurrence rules and reminder offsets when creating 
     const lastPut = JSON.parse(calls.findLast((call) => call.options.method === "PUT").options.body);
     assert.equal(lastPut.title, "Renamed again");
     assert.equal(lastPut.alarms, undefined);
+
+    // A fixed-time alarm cannot be replayed as an offset, but it can be removed or replaced.
+    storedAlarms = [{ minutesBefore: null, action: "DISPLAY" }];
+    await assert.rejects(() => calendar.updateEvent("event-1", { title: "Renamed" }), /cannot carry over/);
+    await calendar.updateEvent("event-1", { clearReminders: true });
+    await calendar.updateEvent("event-1", { reminderMinutes: [5] });
+    const allPuts = calls.filter((call) => call.options.method === "PUT");
+    assert.equal(allPuts.length, 6);
+    assert.deepEqual(JSON.parse(allPuts.at(-2).options.body).alarms, []);
+    assert.deepEqual(JSON.parse(allPuts.at(-1).options.body).alarms, [{ uuid: "", type: "DISPLAY", number: 5, unit: "minute" }]);
   } finally {
     globalThis.fetch = originalFetch;
   }

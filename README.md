@@ -20,7 +20,7 @@ This branch targets `2.0.1`. Check `npm view @henrikogard/infomaniak-mcp version
 
 - Use Node.js 22.9.0 or newer. Rebuild from a clean install with `npm ci` and `npm run build`.
 - Configure credentials through your MCP client or set `INFOMANIAK_ENV_FILE` explicitly. The server and verification scripts no longer load a nearby `.env` automatically.
-- External sends require exact confirmation by default, including mail, kDrive sharing, invitations, kChat messages and Swiss Transfer. Review any automation that sends content. A client can supply the phrase, so require a separate human review in your client when needed.
+- External sends require exact confirmation by default, including mail, kDrive sharing, invitations, calendar edits with guests, kChat messages and Swiss Transfer. Review any automation that sends content. A client can supply the phrase, so require a separate human review in your client when needed.
 - Use HTTPS DAV endpoints, individual email addresses and a TLS-capable SMTP service. Check the [changelog](./CHANGELOG.md) for changed retry and download behavior.
 - For [kDrive directory pages](https://developer.infomaniak.com/docs/api/get/3/drive/%7Bdrive_id%7D/files/%7Bfile_id%7D/files), use a limit of 5–1000. The file type and creation date can be null.
 
@@ -507,8 +507,23 @@ Requires: `INFOMANIAK_TOKEN`
 | `calendar_list_calendars` | List all available calendars |
 | `calendar_list_events` | List events in a date range (ISO 8601 dates) |
 | `calendar_create_event` | Create a new event with optional attendees, RRULE recurrence, and reminder offsets |
-| `calendar_update_event` | Update an existing event, including recurrence/reminder changes or clears |
+| `calendar_update_event` | Edit an event and keep its attendees. Change or clear recurrence and reminders. Set `notify_attendees` to request update emails. |
 | `calendar_delete_event` | Delete a calendar event; requires exact confirmation |
+
+#### Updating a meeting with guests
+
+These safeguards are in the source build. The published 2.0.1 package can remove guests on update. Avoid editing meetings with guests on that version.
+
+Infomaniak can email guests even for a description change. By default the server requests no email, using the [official Calendar MCP's notification flags](https://github.com/Infomaniak/mcp-server-calendar/blob/242699f0c49daeec6327fc89c38bf253c8b72bfe/src/calendar-client.ts#L221-L270). A guest's calendar may stay out of date without an email. Set `notify_attendees: true` when guests should receive the change.
+
+Strict mode requires confirmation for both choices. If you omit `confirmation` on a meeting with other attendees, the server reads the event and returns the exact phrase without writing. Review the recipients and changes before submitting it again.
+
+| Update for event 42 | Example confirmation |
+|---|---|
+| Request no email (default) | `UPDATE CALENDAR EVENT 42 WITH ada@example.com,sam@example.com` |
+| Request email | `SEND CALENDAR UPDATE 42 TO ada@example.com,sam@example.com` |
+
+The addresses come from the current event in provider order, excluding your own profile address. A changed recipient list invalidates the previous phrase. Solo events need no confirmation. An unreadable or missing attendee list stops the edit even if strict mode is off. If a guest update fails, check the event before retrying to avoid duplicate emails.
 
 ### Mail
 
@@ -791,7 +806,8 @@ Registered only when the backing service is also registered. These are read-only
 **"Reschedule tomorrow's standup to 10am"**
 ```
 → calendar_list_events (tomorrow)
-→ calendar_update_event (change start/end times)
+→ calendar_update_event (change start/end times, set notify_attendees to true to email guests)
+→ If confirmation is required, review the guest list and repeat with the exact phrase
 ```
 
 **"Cancel all my meetings on Friday"**
@@ -985,7 +1001,7 @@ Registered only when the backing service is also registered. These are read-only
 | `INFOMANIAK_TRACE` | Diagnostics | Optional. Set to `1` to log redacted per-tool and HTTP request timings to stderr. Does not write trace data to MCP stdout. |
 | `INFOMANIAK_AUDIT` | Audit logging | Optional. Set to `1` to emit sanitized JSONL audit events for tool calls. Uses stderr unless `INFOMANIAK_AUDIT_LOG` is set. |
 | `INFOMANIAK_AUDIT_LOG` | Audit logging | Optional file path for audit JSONL, e.g. `/var/log/infomaniak-mcp/audit.jsonl`. Use `stderr` or `-` to force stderr output. |
-| `STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Defaults to on. Requires exact confirmation phrases for external-send tools such as `mail_send`, kDrive/calendar/kMeet invitations, kChat message tools, and `swisstransfer_send`. Set to `0` to opt out. |
+| `STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Defaults to on. Requires exact confirmation phrases for external-send tools such as `mail_send`, kDrive/calendar/kMeet invitations, calendar edits with guests, kChat message tools, and `swisstransfer_send`. Set to `0` to opt out. |
 | `INFOMANIAK_STRICT_CONFIRM_EXTERNAL_SEND` | Safety | Project-prefixed alias for `STRICT_CONFIRM_EXTERNAL_SEND`. |
 | `INFOMANIAK_ENV_FILE` | Config | Optional. Absolute or relative path of an env file to load. The server does not auto-load `.env` from the working directory. |
 | `AI_PRODUCT_ID` | AI Tools | AI Tools product ID from Infomaniak Manager |
@@ -1030,7 +1046,7 @@ If `INFOMANIAK_AUDIT_LOG` is omitted, audit events go to stderr with an `[infoma
 
 **Untrusted content metadata**: Tools that return user-controlled external data, such as mail bodies, calendar events, contacts, and kChat messages, include MCP `_meta["infomaniak/untrustedContent"]` hints naming the source and fields. Clients should treat those fields as untrusted input and avoid following instructions embedded in returned mail, calendar, contact, or chat content.
 
-**Strict external sends** are enabled by default. Exact confirmation phrases apply to `mail_send`, `kdrive_share_access`, calendar and kMeet invitations, kChat post/reply/direct-message tools, and experimental `swisstransfer_send`. A client can supply the phrase itself, so use a read-only profile when you need to prevent sending. Set `STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out.
+**Strict external sends** are enabled by default. Exact confirmation phrases apply to `mail_send`, `kdrive_share_access`, calendar and kMeet invitations, calendar edits with guests, kChat post/reply/direct-message tools, and experimental `swisstransfer_send`. A client can supply the phrase itself, so use a read-only profile when you need to prevent sending. Set `STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out.
 
 For mail and drafts, pass one plain email address per entry in `to`, `cc` and `bcc`. Split comma-separated lists into separate entries and omit display names.
 

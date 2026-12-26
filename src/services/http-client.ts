@@ -15,6 +15,8 @@ export interface HttpResponse {
 
 export interface HttpRequestInit extends RequestInit {
   retryNonIdempotent?: boolean;
+  /** A PUT can have side effects, such as sending invitations, even if the resource is unchanged. */
+  disableRetry?: boolean;
 }
 
 export type HttpFetch = (url: string, init: HttpRequestInit) => Promise<HttpResponse>;
@@ -105,8 +107,7 @@ export class ThrottledHttpClient {
     const method = (init.method ?? "GET").toUpperCase();
     let attempts = 0;
     let lastStatus: number | undefined;
-    const retryNonIdempotent = init.retryNonIdempotent === true;
-    const { retryNonIdempotent: _ignored, ...fetchInit } = init;
+    const { retryNonIdempotent, disableRetry, ...fetchInit } = init;
 
     try {
       for (let attempt = 0; attempt <= this.retries; attempt += 1) {
@@ -115,7 +116,8 @@ export class ThrottledHttpClient {
         lastStatus = response.status;
 
         if (
-          !shouldRetryStatus(method, response.status, retryNonIdempotent) ||
+          disableRetry ||
+          !shouldRetryStatus(method, response.status, retryNonIdempotent === true) ||
           attempt >= this.retries
         ) {
           return response;

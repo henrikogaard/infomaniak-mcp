@@ -115,6 +115,7 @@ export function redactAuditValue(value: unknown, key = "", seen = new WeakSet<ob
 
 export function redactAuditText(text: string): string {
   return text
+    .replace(/^Confirmation must exactly equal: [\s\S]*/, "Confirmation must exactly equal: [redacted]")
     .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
     .replace(/\b(token)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
     .replace(/\b(password|secret|api[_-]?key)=\S+/gi, "$1=[redacted]");
@@ -208,6 +209,8 @@ function shouldRedactKey(key: string): boolean {
     normalized === "audiobase64" ||
     normalized === "content" ||
     normalized === "body" ||
+    normalized === "title" ||
+    normalized === "description" ||
     normalized === "html" ||
     normalized === "text" ||
     normalized === "message" ||
@@ -260,7 +263,8 @@ function isExternalSendTool(toolName: string): boolean {
     toolName === "kdrive_update_share_link" ||
     toolName === "kmeet_create_room" ||
     toolName === "kmeet_schedule_room" ||
-    toolName === "calendar_create_event";
+    toolName === "calendar_create_event" ||
+    toolName === "calendar_update_event";
 }
 
 function redactUrlLike(value: string): string {
