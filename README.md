@@ -12,9 +12,9 @@ For tenant/account administration, use the admin-focused companion repo: [`infom
 
 The split is intentional. If a workflow changes settings for other users, domains, hosting, organization-wide mail security, or account-level governance, it belongs in `infomaniak-admin-mcp`, not this user MCP.
 
-## Version 2.0.1
+## Version 2.1.0
 
-This branch targets `2.0.1`. Check `npm view @henrikogard/infomaniak-mcp version` for the current npm release. Until publication, use the source build below. Swiss Transfer remains experimental and hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
+Version 2.1.0 adds single-event reads, room names and confirmed guest changes. Check `npm view @henrikogard/infomaniak-mcp version` for the current npm release. Swiss Transfer remains experimental and hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
 
 ### Upgrading from 1.x
 
@@ -183,7 +183,7 @@ The server intentionally degrades by service. A partially configured setup is st
 | `INFOMANIAK_TOKEN` + `AI_PRODUCT_ID` | Euria AI tools |
 | `INFOMANIAK_TOKEN` + `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` | Experimental Swiss Transfer tools |
 
-With all stable credentials configured, this source build advertises 105 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
+With all stable credentials configured, the server advertises 105 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
 
 Set `INFOMANIAK_READONLY=1` when you want a safer, smaller tool surface. In that mode, the server still registers prompts and resources, but only tools explicitly annotated as read-only are advertised through `tools/list`; send, create, update, delete, upload, and other mutating tools are hidden.
 
@@ -251,16 +251,16 @@ Node.js 22.9.0 or newer is required.
 
 ### 1. Install
 
-After publication, run the pinned package with the following command.
+Run the pinned package with the following command.
 
 ```bash
-npx -y @henrikogard/infomaniak-mcp@2.0.1
+npx -y @henrikogard/infomaniak-mcp@2.1.0
 ```
 
 Or install it globally:
 
 ```bash
-npm install -g @henrikogard/infomaniak-mcp@2.0.1
+npm install -g @henrikogard/infomaniak-mcp@2.1.0
 mcp-server-infomaniak
 ```
 
@@ -521,7 +521,7 @@ Inviting guests requires an organizer email in your Infomaniak profile. In stric
 
 #### Updating a meeting with guests
 
-These safeguards are in the source build. The published 2.0.1 package can remove guests on update. Avoid editing meetings with guests on that version.
+Upgrade to 2.1.0 before editing meetings with guests. Versions 2.0.0 and 2.0.1 can remove guests on update.
 
 Use `calendar_list_events` to find the ID, then `calendar_get_event` to review the meeting. For example, pass `{"event_id":42}`. If the provider omits `attendees`, the guest list is unknown and edits are blocked. An empty array means the provider returned no attendees.
 

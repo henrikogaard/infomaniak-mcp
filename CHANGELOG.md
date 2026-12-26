@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.0]
+
+### Security
+- Require `mailparser` 3.15.14 or later in the 3.x series to include the upstream HTML parsing fixes.
 
 ### Added
 - `calendar_get_event` reads one event by ID, including guest responses when available.
