@@ -1,8 +1,10 @@
+import { z } from "zod";
 import type { Config } from "../config.js";
-import { apiPathSegment, InfomaniakAPI } from "./infomaniak-api.js";
+import { apiPathSegment, InfomaniakAPI, InfomaniakAPIError } from "./infomaniak-api.js";
 import { convertWallClock, hasExplicitOffset, isValidTimezone, offsetToWallClock } from "./calendar-time.js";
 
 interface ApiResponse {
+  result?: string;
   data?: unknown;
 }
 
@@ -13,42 +15,44 @@ interface Calendar {
   [key: string]: unknown;
 }
 
-interface CalendarEvent {
-  id: string;
-  calendar_id?: string | number;
-  uid?: string;
-  type?: string;
-  title: string;
-  start: string;
-  end: string;
-  description?: string;
-  location?: string;
-  fullday?: boolean;
-  timezone_start?: string;
-  timezone_end?: string;
-  freebusy?: string;
-  attendees?: Attendee[];
-  rrule?: string | null;
-  /** Reminders as the API returns them: {minutesBefore, action: "DISPLAY" | "EMAIL", uuid, ...}. */
-  alarms?: Alarm[] | null;
-  [key: string]: unknown;
-}
+// Only the individual event contains the guest list. Keep the provider's complete
+// attendee records (including contact IDs) when writing them back unchanged.
+const attendeeSchema = z.looseObject({
+  address: z.email(),
+  name: z.string().nullish(),
+  state: z.string().optional(),
+  organizer: z.boolean().optional(),
+  optional: z.boolean().optional(),
+});
 
-interface Attendee {
-  address: string;
-  name?: string;
-  state?: string;
-  organizer?: boolean;
-  className?: string;
-  optional?: boolean;
-}
+const alarmSchema = z.object({
+  minutesBefore: z.number(),
+  action: z.string().min(1),
+  uuid: z.string().nullish(),
+});
 
-interface Alarm {
-  minutesBefore?: number;
-  action?: string;
-  uuid?: string;
-  [key: string]: unknown;
-}
+const eventSchema = z.looseObject({
+  id: z.union([z.string(), z.number()]),
+  title: z.string(),
+  start: z.string().min(1),
+  end: z.string().min(1),
+  description: z.string().nullish(),
+  location: z.string().nullish(),
+  private: z.boolean().optional(),
+  type: z.string().nullish(),
+  fullday: z.boolean().nullish(),
+  timezone_start: z.string().nullish(),
+  timezone_end: z.string().nullish(),
+  freebusy: z.string().nullish(),
+  attendees: z.array(attendeeSchema).optional(),
+  rrule: z.string().nullish(),
+  // Other alarm formats may still be explicitly cleared or replaced.
+  alarms: z.array(z.unknown()).nullish(),
+});
+const eventForUpdateSchema = eventSchema.required({ attendees: true });
+
+type CalendarEvent = z.infer<typeof eventSchema>;
+type Attendee = z.infer<typeof attendeeSchema>;
 
 /** A reminder as the create and update calls take it. It is not the shape the API returns (see Alarm). */
 interface WriteAlarm {
@@ -86,7 +90,7 @@ export class CalendarService {
       profile = (res.data ?? {}) as Record<string, unknown>;
     } catch (error) {
       throw new Error(
-        `Could not read your account's timezone (${error instanceof Error ? error.message : String(error)}), so the calendar request was stopped and nothing was changed. ${howToContinue}`,
+        `Could not read your account's timezone (${apiFailureReason(error)}), so the calendar request was stopped and nothing was changed. ${howToContinue}`,
         { cause: error },
       );
     }
@@ -216,36 +220,44 @@ export class CalendarService {
     clearRecurrence?: boolean;
     reminderMinutes?: number[];
     clearReminders?: boolean;
-  }): Promise<CalendarEvent> {
+    notifyAttendees?: boolean;
+  }, confirmRecipients: (addresses: string[]) => void | Promise<void>): Promise<CalendarEvent> {
     const path = `/1/calendar/pim/event/${apiPathSegment(eventId)}`;
-    const { timezone } = await this.getUserProfile();
-    const current = await this.findEventById(eventId);
-    // The event list does not return attendees, and a PUT without them removes every attendee, the
-    // organizer included. Read them from the single-event endpoint and send them back unchanged.
-    // This does cause Infomaniak to send an "Event updated" email to each attendee, but that
-    // matches standard calendar behaviour: attendees should know when the event changes.
-    const attendees = await this.readAttendees(eventId);
+    const { timezone, email } = await this.getUserProfile();
+    // Use one snapshot for confirmation and the PUT. A list result may be a
+    // particular occurrence of a series and does not include the attendees.
+    const current = await this.readEventForUpdate(path, eventId);
+    const recipients = current.attendees
+      .map(({ address }) => address)
+      .filter((address) => address.toLowerCase() !== email.trim().toLowerCase());
+    if (recipients.length > 0) await confirmRecipients(recipients);
 
     // The event keeps its own timezones, so new times are written in those, not in the account's.
-    const startZone = normalizeString(current.timezone_start, timezone, timezone);
-    const endZone = normalizeString(current.timezone_end, timezone, timezone);
+    const startZone = current.timezone_start ?? timezone;
+    const endZone = current.timezone_end ?? timezone;
     const newTime = (value: string, eventZone: string) =>
       current.fullday ? formatDateForApi(value) : timeInEventZone(value, timezone, eventZone);
 
     const body: Record<string, unknown> = {
-      title: normalizeString(params.title ?? current.title, current.title, "Untitled"),
+      title: params.title ?? current.title,
       start: params.start ? newTime(params.start, startZone) : formatDateForApi(current.start),
       end: params.end ? newTime(params.end, endZone) : formatDateForApi(current.end),
-      description: normalizeString(params.description ?? current.description, "", ""),
-      type: normalizeString(current.type, "event", "event"),
+      description: params.description ?? current.description ?? "",
+      type: current.type ?? "event",
       fullday: current.fullday ?? false,
       timezone_start: startZone,
       timezone_end: endZone,
+      freebusy: current.freebusy ?? undefined,
+      location: current.location || undefined,
+      private: current.private,
+      attendees: current.attendees,
+      // Infomaniak's Calendar MCP explicitly sends both flags on PUT.
+      notifyAttendees: recipients.length > 0 && params.notifyAttendees === true,
+      imip_request: false,
     };
-
-    const freebusy = normalizeOptionalString(current.freebusy);
-    if (freebusy !== undefined) body.freebusy = freebusy;
-    if (attendees.length > 0) body.attendees = attendees;
+    for (const field of ["color", "attachments", "meet_room_url", "bookable_resource_id"]) {
+      if (current[field] != null) body[field] = current[field];
+    }
     addRecurrenceAndReminders(body, {
       recurrenceRule: params.recurrenceRule,
       clearRecurrence: params.clearRecurrence,
@@ -255,66 +267,37 @@ export class CalendarService {
       fallbackAlarms: current.alarms,
     });
 
-    const res = (await this.api.put(path, body)) as ApiResponse;
+    let res: ApiResponse;
+    try {
+      // Retrying after an ambiguous failure can send a second round of emails.
+      res = (await this.api.put(path, body, { disableRetry: recipients.length > 0 })) as ApiResponse;
+    } catch (error) {
+      throw new Error(`Calendar update failed (${apiFailureReason(error)}). Check the event before retrying.`, { cause: error });
+    }
+    if (res?.result === "error" || !res?.data) {
+      throw new Error("Calendar update was not confirmed. Check the event before retrying.");
+    }
     return res.data as CalendarEvent;
   }
 
-  /** The event's attendees in the shape the create and update calls take. Throws rather than lose one. */
-  private async readAttendees(eventId: string): Promise<Attendee[]> {
-    const stopped = `Could not read the attendees of event ${eventId}, so it was not updated (an update without them would remove them).`;
-    let event: { attendees?: unknown } | undefined;
+  private async readEventForUpdate(path: string, eventId: string) {
+    let res: ApiResponse;
     try {
-      const res = (await this.api.get(`/1/calendar/pim/event/${apiPathSegment(eventId)}`)) as ApiResponse;
-      event = res.data as typeof event;
+      res = (await this.api.get(path)) as ApiResponse;
     } catch (error) {
-      throw new Error(stopped, { cause: error });
+      throw new Error(`Could not read the event (${apiFailureReason(error)}). Nothing was changed.`, { cause: error });
     }
-    if (!event) throw new Error(stopped);
-    if (event.attendees == null) return [];
-    if (!Array.isArray(event.attendees)) throw new Error(stopped);
-    return event.attendees.map((entry: unknown): Attendee => {
-      const raw = entry as Record<string, unknown> | null;
-      if (typeof raw?.address !== "string" || raw.address === "") throw new Error(stopped);
-      const organizer = raw.organizer === true;
-      return {
-        address: raw.address,
-        className: organizer ? "Organizer" : "Attendee",
-        name: typeof raw.name === "string" && raw.name !== "" ? raw.name : raw.address,
-        organizer,
-        state: typeof raw.state === "string" ? raw.state : "NEEDS-ACTION",
-        optional: raw.optional === true,
-      };
-    });
-  }
-
-  private async findEventById(eventId: string): Promise<CalendarEvent> {
-    const calendars = await this.listCalendars();
-    const now = new Date();
-
-    for (let step = 0; step <= 24; step += 1) {
-      const candidateStarts = step === 0
-        ? [addMonths(now, -1)]
-        : [addMonths(now, -1 - step * 3), addMonths(now, -1 + step * 3)];
-
-      for (const windowStart of candidateStarts) {
-        const windowEnd = addMonths(windowStart, 3);
-        for (const calendar of calendars) {
-          const res = (await this.api.get("/1/calendar/pim/event", {
-            calendar_id: String(calendar.id),
-            from: formatDateForApi(windowStart.toISOString()),
-            to: formatDateForApi(windowEnd.toISOString()),
-          })) as ApiResponse;
-          const events = (res.data ?? []) as CalendarEvent[];
-          const event = events.find((entry) => String(entry.id) === eventId);
-          if (event) {
-            return event;
-          }
-        }
-      }
+    const event = eventForUpdateSchema.safeParse(res?.data);
+    if (res?.result === "error" || !event.success || String(event.data.id) !== eventId) {
+      throw new Error("The event details or attendee list are incomplete or invalid. Nothing was changed.");
     }
-
-    throw new Error(`Event ${eventId} not found`);
+    return event.data;
   }
+}
+
+// API errors may include the entire provider response. Keep it out of the tool and audit log.
+function apiFailureReason(error: unknown): string {
+  return error instanceof InfomaniakAPIError ? `HTTP ${error.status}` : "request failed";
 }
 
 /**
@@ -366,33 +349,6 @@ function timeInEventZone(value: string, accountZone: string, eventZone: string):
   return convertWallClock(formatDateForApi(value), accountZone, eventZone);
 }
 
-function addMonths(date: Date, months: number): Date {
-  const copy = new Date(date);
-  copy.setMonth(copy.getMonth() + months);
-  return copy;
-}
-
-function normalizeOptionalString(value: unknown): string | undefined {
-  if (typeof value === "string") {
-    return value;
-  }
-  if (value == null) {
-    return undefined;
-  }
-  return String(value);
-}
-
-function normalizeString(value: unknown, fallback: string, defaultValue: string): string {
-  const normalized = normalizeOptionalString(value);
-  if (normalized !== undefined) {
-    return normalized;
-  }
-  if (fallback.length > 0) {
-    return fallback;
-  }
-  return defaultValue;
-}
-
 function addRecurrenceAndReminders(
   body: Record<string, unknown>,
   options: {
@@ -401,7 +357,7 @@ function addRecurrenceAndReminders(
     fallbackRecurrenceRule?: string | null;
     reminderMinutes?: number[];
     clearReminders?: boolean;
-    fallbackAlarms?: Alarm[] | null;
+    fallbackAlarms?: unknown[] | null;
   }
 ): void {
   if (options.clearRecurrence) {
@@ -452,16 +408,17 @@ function normalizeReminderMinutes(values: number[]): WriteAlarm[] {
  * A reminder that is not "so many minutes before" (a fixed date, for instance) is not understood, so the update
  * stops rather than drop or garble it.
  */
-function toWriteAlarm(alarm: Alarm): WriteAlarm {
-  if (typeof alarm.minutesBefore !== "number" || typeof alarm.action !== "string" || alarm.action === "") {
+function toWriteAlarm(value: unknown): WriteAlarm {
+  const alarm = alarmSchema.safeParse(value);
+  if (!alarm.success) {
     throw new Error(
       "This event has a reminder the connector cannot carry over (it is not a plain 'minutes before' reminder), so it was not updated. Pass reminder_minutes to replace the reminders or clear_reminders=true to remove them.",
     );
   }
   return {
-    uuid: typeof alarm.uuid === "string" ? alarm.uuid : "",
-    type: alarm.action,
-    number: alarm.minutesBefore,
+    uuid: alarm.data.uuid ?? "",
+    type: alarm.data.action,
+    number: alarm.data.minutesBefore,
     unit: "minute",
   };
 }

@@ -189,7 +189,8 @@ Safety controls include:
 - MCP annotations for read-only, mutating, and destructive tools.
 - Exact confirmation phrases for destructive operations.
 - Preview-before-confirm flows for sender cleanup and spam cleanup.
-- Strict external-send confirmation is on by default (`STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out) for mail send, kDrive access invitations, calendar/kMeet invitations, kChat message tools, and experimental Swiss Transfer send.
+- Strict external-send confirmation is on by default (`STRICT_CONFIRM_EXTERNAL_SEND=0` to opt out) for mail send, kDrive access invitations, calendar/kMeet invitations, calendar updates with guests, kChat message tools, and experimental Swiss Transfer send.
+- Calendar updates use a single event-detail read for both confirmation and the replacement PUT. Confirmation covers the event ID, notification choice and current recipients. The server requests no email by default and disables automatic retries for guest updates.
 - Optional `INFOMANIAK_READONLY=1` to hide mutating tools from `tools/list`.
 - Optional audit logging with redaction of secrets, bodies, confirmations, tokens, URL fragments, and email local parts.
 - `_meta["infomaniak/untrustedContent"]` hints for mail, calendar, contact, and kChat user-controlled fields.

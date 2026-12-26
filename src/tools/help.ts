@@ -253,6 +253,7 @@ function confirmationHintForTool(name: string): string | undefined {
   if (name === "kdrive_delete_share_link") return "Requires: DELETE SHARE LINK <file_id>";
   if (name === "kdrive_delete_comment") return "Requires: DELETE COMMENT <comment_id>";
   if (name === "calendar_create_event") return "When attendees are present, strict external-send confirmation may be required.";
+  if (name === "calendar_update_event") return "In strict mode, review and confirm the exact event ID and recipients on guest updates. Asking to email attendees requires a separate phrase.";
   if (name === "calendar_delete_event") return "Requires exact confirmation.";
   if (name === "kmeet_schedule_room") return "When attendees are present, strict external-send confirmation may be required.";
   if (name === "contacts_delete") return "Requires exact confirmation.";
@@ -286,7 +287,7 @@ const TOOL_USE_HINTS: Record<string, string> = {
   calendar_list_events: "Use to inspect a date range before creating, updating, deleting, or briefing meetings.",
   meeting_brief: "Use for a compact read-only briefing over upcoming events, contacts, and recent mail context.",
   calendar_create_event: "Use when the user asks to create a calendar event; supports attendees, RRULE, and reminders.",
-  calendar_update_event: "Use after identifying the event_id; can update or clear recurrence/reminders.",
+  calendar_update_event: "Use to edit an event or clear recurrence or reminders. Guests may receive email. Set notify_attendees=true to request an update email.",
   contacts_query: "Best default contact lookup tool; fast limited summaries for names, emails, phones, and orgs.",
   contacts_get: "Use after contacts_query/search/list when full vCard details are needed.",
   contacts_create: "Use when the user wants a new contact; supports multiple emails and phones.",

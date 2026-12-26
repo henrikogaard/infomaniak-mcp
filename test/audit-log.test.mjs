@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { safeHandler } from "../dist/tool-handler.js";
-import { redactAuditValue, classifyAuditRisk } from "../dist/audit-log.js";
+import { redactAuditText, redactAuditValue, classifyAuditRisk } from "../dist/audit-log.js";
 
 test("safeHandler writes sanitized audit events to JSONL file when enabled", async () => {
   const originalAudit = process.env.INFOMANIAK_AUDIT;
@@ -112,6 +112,13 @@ test("safeHandler audits thrown errors without exposing secret input", async () 
 });
 
 test("audit helpers redact sensitive values and classify tool risk", () => {
+  assert.deepEqual(classifyAuditRisk("calendar_update_event"), ["write", "external_send"]);
+  assert.equal(redactAuditValue("Private event", "title"), "[redacted]");
+  assert.equal(redactAuditValue("Private event notes", "description"), "[redacted]");
+  assert.equal(
+    redactAuditText("Confirmation must exactly equal: SEND CALENDAR UPDATE 42 TO guest@example.test"),
+    "Confirmation must exactly equal: [redacted]"
+  );
   assert.equal(redactAuditValue("https://example.com/path?token=secret#key", "url"), "https://example.com/path");
   assert.equal(redactAuditValue("ada@example.com", "author_email"), "a***@example.com");
   assert.equal(redactAuditValue("Private body", "body"), "[redacted]");

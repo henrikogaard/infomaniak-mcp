@@ -77,7 +77,7 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
   registerStructuredTool(
     server,
     "calendar_update_event",
-    "Update an existing calendar event. Only provided fields will be changed.",
+    "Update an event and keep its attendees. Infomaniak may email guests. By default request no email. With strict external sends, review and confirm the event and current recipients before either kind of guest update.",
     {
       event_id: z.string().describe("Event ID to update"),
       title: z.string().optional().describe("New title"),
@@ -88,9 +88,11 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
       clear_recurrence: z.boolean().optional().describe("Set true to remove the existing recurrence rule."),
       reminder_minutes: z.array(z.number().int().min(0)).optional().describe("Replace reminder offsets in minutes before the event, e.g. [15]. Omit to preserve current reminders."),
       clear_reminders: z.boolean().optional().describe("Set true to remove reminders from the event."),
+      notify_attendees: z.boolean().optional().describe("Request an update email to attendees. Defaults to false. A silent edit may leave guests' calendars out of date."),
+      confirmation: z.string().optional().describe("With other attendees, use UPDATE CALENDAR EVENT <event_id> WITH <comma-separated addresses> or, for notify_attendees=true, SEND CALENDAR UPDATE <event_id> TO <comma-separated addresses>. Review the exact phrase returned on refusal."),
     },
     mutatingTool,
-    async ({ event_id, title, start, end, description, rrule, clear_recurrence, reminder_minutes, clear_reminders }) => {
+    async ({ event_id, title, start, end, description, rrule, clear_recurrence, reminder_minutes, clear_reminders, notify_attendees, confirmation }) => {
       const event = await calendar.updateEvent(event_id, {
         title,
         start,
@@ -100,8 +102,14 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
         clearRecurrence: clear_recurrence,
         reminderMinutes: reminder_minutes,
         clearReminders: clear_reminders,
+        notifyAttendees: notify_attendees,
+      }, (recipients) => {
+        const prefix = notify_attendees
+          ? `SEND CALENDAR UPDATE ${event_id} TO`
+          : `UPDATE CALENDAR EVENT ${event_id} WITH`;
+        requireExternalConfirmationForRecipients(options, confirmation, recipients, prefix);
       });
-      return jsonResult(event);
+      return withUntrustedContent(jsonResult(event), "calendar", ["title", "description", "location", "attendees"]);
     },
     objectOutputSchema
   );

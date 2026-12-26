@@ -1,10 +1,16 @@
 import type { Config } from "../config.js";
-import { readHttpBodyWithLimit, ThrottledHttpClient } from "./http-client.js";
+import { readHttpBodyWithLimit, ThrottledHttpClient, type HttpRequestInit } from "./http-client.js";
 
 const DEFAULT_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
 
 const BASE_URL = "https://api.infomaniak.com";
+
+export class InfomaniakAPIError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 export class InfomaniakAPI {
   private readonly http = new ThrottledHttpClient({
@@ -15,7 +21,7 @@ export class InfomaniakAPI {
 
   constructor(private config: Config) {}
 
-  async request(path: string, options: RequestInit = {}): Promise<unknown> {
+  async request(path: string, options: HttpRequestInit = {}): Promise<unknown> {
     const url = buildInfomaniakApiUrl(path);
     const method = options.method ?? "GET";
 
@@ -37,7 +43,7 @@ export class InfomaniakAPI {
 
     if (!res.ok) {
       const body = await res.text();
-      throw new Error(`Infomaniak API ${method} ${path} → ${res.status}: ${body}`);
+      throw new InfomaniakAPIError(res.status, `Infomaniak API ${method} ${path} → ${res.status}: ${body}`);
     }
 
     const contentType = res.headers?.get("content-type") ?? "";
@@ -59,10 +65,11 @@ export class InfomaniakAPI {
     });
   }
 
-  async put(path: string, body: unknown): Promise<unknown> {
+  async put(path: string, body: unknown, options: Pick<HttpRequestInit, "disableRetry"> = {}): Promise<unknown> {
     return this.request(path, {
       method: "PUT",
       body: JSON.stringify(body),
+      disableRetry: options.disableRetry,
     });
   }
 
