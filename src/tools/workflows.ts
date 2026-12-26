@@ -4,7 +4,7 @@ import type { CalendarService } from "../services/calendar.js";
 import type { ContactsService } from "../services/contacts.js";
 import type { KDriveService } from "../services/kdrive.js";
 import type { MailMessageSummary, MailSenderMessage, MailToolService } from "../services/mail.js";
-import { structuredResult } from "../tool-handler.js";
+import { structuredResult, withUntrustedContent } from "../tool-handler.js";
 import { objectOutputSchema, readOnlyTool, registerStructuredTool } from "./register.js";
 
 export interface WorkflowToolServices {
@@ -113,14 +113,14 @@ export function registerWorkflowTools(server: McpServer, services: WorkflowToolS
         const relatedContacts = services.contacts?.queryContacts
           ? (await Promise.all(attendeeEmails.map((email) => services.contacts!.queryContacts({ query: email, limit: 1 })))).flat()
           : [];
-        return structuredResult({
+        return withUntrustedContent(structuredResult({
           from: from.toISOString(),
           to: to.toISOString(),
           eventCount: events.length,
           attendeeEmails,
           relatedContacts,
           events,
-        });
+        }), "calendar", ["events", "attendeeEmails", "relatedContacts"]);
       },
       objectOutputSchema
     );

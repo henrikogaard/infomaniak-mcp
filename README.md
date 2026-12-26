@@ -508,8 +508,10 @@ Requires: `INFOMANIAK_TOKEN`
 | `calendar_list_events` | Find events and their IDs in a date range (ISO 8601 dates) |
 | `calendar_get_event` | Read a single event by `event_id`, including guest responses when available |
 | `calendar_create_event` | Create an event on the default calendar or a specified `calendar_id`, with optional guests, RRULE recurrence, and reminder offsets |
-| `calendar_update_event` | Edit an event and keep its attendees. Change or clear recurrence and reminders. Set `notify_attendees` to request update emails. |
-| `calendar_delete_event` | Delete a calendar event; requires exact confirmation |
+| `calendar_update_event` | Edit a meeting, change guests, or replace or clear recurrence and reminders |
+| `calendar_delete_event` | Delete an event with exact confirmation and optional cancellation emails |
+
+List and detail reads include `bookable_resource_name` for booked rooms. If the directory is unavailable or the room is unknown, the name is `null` and the booking ID and location remain available.
 
 #### Creating a meeting
 
@@ -532,7 +534,28 @@ Strict mode requires confirmation for both choices. If you omit `confirmation` o
 | Request no email (default) | `UPDATE CALENDAR EVENT 42 WITH ada@example.com,sam@example.com` |
 | Request email | `SEND CALENDAR UPDATE 42 TO ada@example.com,sam@example.com` |
 
-The addresses come from the current event in provider order, excluding your own profile address. A changed recipient list invalidates the previous phrase. Solo events need no confirmation. An unreadable or missing attendee list stops the edit even if strict mode is off. If a guest update fails, check the event before retrying to avoid duplicate emails.
+The addresses come from the current event in provider order, excluding your own profile address. A changed recipient list invalidates the previous phrase. Edits that keep an event solo need no confirmation. An unreadable or missing attendee list stops the edit even if strict mode is off.
+
+#### Changing guests
+
+Omit `attendees` to keep everyone. To replace the guest list, pass all the addresses to retain or add. Use `[]` to remove all guests. The server keeps the organizer and existing guests' responses and optional flags. For a meeting with attendees, only the organizer can change the guest list.
+
+Membership changes always require exact confirmation, even with strict sends disabled. Review the returned phrase before submitting it again. For example, to add Sam to a meeting with Ada and request email, use the following arguments with `calendar_update_event`.
+
+```json
+{
+  "event_id": 42,
+  "attendees": ["ada@example.com", "sam@example.com"],
+  "notify_attendees": true,
+  "confirmation": "CHANGE AND NOTIFY CALENDAR GUESTS 42 FROM ada@example.com TO ada@example.com,sam@example.com"
+}
+```
+
+New guests on an existing event must match saved contacts. After confirmation, the server looks up their [required contact IDs](https://github.com/Infomaniak/mcp-server-calendar/commit/a9bef2d19a7485c6a6765be6fc6ee915abf3cbbe). It reads the saved event again to check membership. If verification fails, inspect the event before retrying to avoid duplicate mail.
+
+#### Cancelling a meeting
+
+`calendar_delete_event` always requires `confirmation` such as `DELETE EVENT 42`. By default it sends no request for cancellation emails. Organizers can set `notify_attendees` to `true`. In strict mode they must also supply `notification_confirmation`, for example `SEND CALENDAR CANCELLATION 42 TO ada@example.com,sam@example.com`. The server checks the current calendar and guests before requesting email. A successful response does not prove delivery.
 
 ### Mail
 

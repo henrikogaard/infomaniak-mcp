@@ -84,6 +84,34 @@ test("CalendarService caches calendar discovery across event listings", async ()
   }
 });
 
+test("room labels use a single directory lookup across calendars and gracefully handle missing permissions", async (t) => {
+  const event = { id: 42, title: "Planning", start: "2026-12-29 09:00:00", end: "2026-12-29 10:00:00", location: "Office" };
+  let lookups = 0;
+  let detail = event;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/calendar")) return Response.json({ data: { calendars: [{ id: 1 }, { id: 2 }] } });
+    if (pathname.endsWith("/event/42")) return Response.json({ data: detail });
+    if (pathname.endsWith("/event")) {
+      return Response.json({ data: [{ ...event, bookable_resource_id: "room-" + searchParams.get("calendar_id") }] });
+    }
+    assert.equal(pathname, "/1/calendar/pim/bookable-resources/all");
+    assert.equal(searchParams.get("with[]"), "permission");
+    lookups++;
+    if (lookups === 3) return Response.json({ message: "private" }, { status: 403 });
+    return Response.json({ data: [{ uuid: "room-1", name: "Library", permission: "private" }] });
+  });
+  const calendar = new CalendarService(makeConfig());
+  assert.deepEqual(await calendar.getEvent("42"), event);
+  assert.equal(lookups, 0);
+  const events = await calendar.listEvents(event.start, event.end);
+  assert.deepEqual(events.map((item) => item.bookable_resource_name), ["Library", null]);
+  assert.equal(lookups, 1);
+  detail = { ...event, bookable_resource_id: "room-1" };
+  assert.deepEqual(await calendar.getEvent("42"), { ...detail, bookable_resource_name: "Library" });
+  assert.deepEqual(await calendar.getEvent("42"), { ...detail, bookable_resource_name: null });
+});
+
 test("CalendarService rejects event IDs that escape the calendar route", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

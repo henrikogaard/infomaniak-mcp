@@ -8,8 +8,10 @@ const calendarEventArrayOutputSchema = {
   data: z.array(z.object({
     id: calendarEventSchema.shape.id,
     title: z.string(),
+    bookable_resource_name: z.string().nullish(),
   }).passthrough()),
 };
+const guestList = z.array(z.string().trim().pipe(z.email()));
 
 export function registerCalendarTools(server: McpServer, calendar: CalendarService, options: ToolRegistrationOptions = {}) {
   registerStructuredTool(
@@ -37,7 +39,7 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
     readOnlyTool,
     async ({ from, to, calendar_id }) => {
       const events = await calendar.listEvents(from, to, calendar_id);
-      return withUntrustedContent(jsonResult(events), "calendar", ["title", "description", "location", "attendees"]);
+      return withUntrustedContent(jsonResult(events), "calendar", ["title", "description", "location", "attendees", "bookable_resource_name"]);
     },
     calendarEventArrayOutputSchema
   );
@@ -52,7 +54,7 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
     readOnlyTool,
     async ({ event_id }) => {
       const event = await calendar.getEvent(String(event_id));
-      return withUntrustedContent(jsonResult(event), "calendar", ["title", "description", "location", "attendees", "attachments", "meet_room_url"]);
+      return withUntrustedContent(jsonResult(event), "calendar", ["title", "description", "location", "attendees", "attachments", "meet_room_url", "bookable_resource_name"]);
     },
     calendarEventSchema
   );
@@ -67,7 +69,7 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
       end: z.string().describe("End date/time (ISO 8601)"),
       description: z.string().optional().describe("Event description"),
       calendar_id: calendarIdSchema.optional().describe("Calendar ID (uses default if omitted)"),
-      attendees: z.array(z.string().trim().pipe(z.email())).optional().describe("Guest email addresses. The organizer is included automatically when inviting guests."),
+      attendees: guestList.optional().describe("Guest email addresses. The organizer is included automatically when inviting guests."),
       full_day: z.boolean().optional().describe("Is this a full-day event?"),
       rrule: z.string().optional().describe("Optional iCalendar recurrence rule, e.g. FREQ=WEEKLY;BYDAY=MO,WE,FR or RRULE:FREQ=DAILY;COUNT=5"),
       reminder_minutes: z.array(z.number().int().min(0)).optional().describe("Optional reminder offsets in minutes before the event, e.g. [10, 60]"),
@@ -92,9 +94,10 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
   registerStructuredTool(
     server,
     "calendar_update_event",
-    "Update an event and keep its attendees. Infomaniak may email guests. By default request no email. With strict external sends, review and confirm the event and current recipients before either kind of guest update.",
+    "Edit an event. Omit attendees to keep all guests. Review calendar_get_event before replacing guests. Email requests are opt-in. Review the exact confirmation returned before retrying.",
     {
-      event_id: z.string().describe("Event ID to update"),
+      event_id: calendarEventSchema.shape.id.describe("Event ID to update"),
+      attendees: guestList.optional().describe("Complete replacement guest list. New guests must be saved contacts. Use [] to remove all guests. The organizer is kept automatically."),
       title: z.string().optional().describe("New title"),
       start: z.string().optional().describe("New start date/time (ISO 8601)"),
       end: z.string().optional().describe("New end date/time (ISO 8601)"),
@@ -104,27 +107,35 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
       reminder_minutes: z.array(z.number().int().min(0)).optional().describe("Replace reminder offsets in minutes before the event, e.g. [15]. Omit to preserve current reminders."),
       clear_reminders: z.boolean().optional().describe("Set true to remove reminders from the event."),
       notify_attendees: z.boolean().optional().describe("Request an update email to attendees. Defaults to false. A silent edit may leave guests' calendars out of date."),
-      confirmation: z.string().optional().describe("With other attendees, use UPDATE CALENDAR EVENT <event_id> WITH <comma-separated addresses> or, for notify_attendees=true, SEND CALENDAR UPDATE <event_id> TO <comma-separated addresses>. Review the exact phrase returned on refusal."),
+      confirmation: z.string().optional().describe("Confirm the exact event and recipients. For guest changes, review the previous and proposed addresses and email choice in the returned phrase."),
     },
     mutatingTool,
-    async ({ event_id, title, start, end, description, rrule, clear_recurrence, reminder_minutes, clear_reminders, notify_attendees, confirmation }) => {
-      const event = await calendar.updateEvent(event_id, {
+    async ({ event_id, title, start, end, description, attendees, rrule, clear_recurrence, reminder_minutes, clear_reminders, notify_attendees, confirmation }) => {
+      const event = await calendar.updateEvent(String(event_id), {
         title,
         start,
         end,
         description,
+        attendees,
         recurrenceRule: rrule,
         clearRecurrence: clear_recurrence,
         reminderMinutes: reminder_minutes,
         clearReminders: clear_reminders,
         notifyAttendees: notify_attendees,
-      }, (recipients) => {
+      }, (recipients, replacement) => {
+        if (replacement) {
+          const before = recipients.join(",") || "none";
+          const after = replacement.join(",") || "none";
+          const action = notify_attendees ? "CHANGE AND NOTIFY" : "CHANGE";
+          requireConfirmation(confirmation, `${action} CALENDAR GUESTS ${event_id} FROM ${before} TO ${after}`);
+          return;
+        }
         const prefix = notify_attendees
           ? `SEND CALENDAR UPDATE ${event_id} TO`
           : `UPDATE CALENDAR EVENT ${event_id} WITH`;
         requireExternalConfirmationForRecipients(options, confirmation, recipients, prefix);
       });
-      return withUntrustedContent(jsonResult(event), "calendar", ["title", "description", "location", "attendees"]);
+      return withUntrustedContent(jsonResult(event), "calendar", ["title", "description", "location", "attendees", "attachments", "meet_room_url", "bookable_resource_name"]);
     },
     objectOutputSchema
   );
@@ -132,15 +143,19 @@ export function registerCalendarTools(server: McpServer, calendar: CalendarServi
   registerStructuredTool(
     server,
     "calendar_delete_event",
-    "Delete a calendar event. Requires exact confirmation: DELETE EVENT <event_id>.",
+    "Delete an event with exact confirmation. To request cancellation emails, set notify_attendees and separately confirm the current guests in strict mode.",
     {
-      event_id: z.string().describe("Event ID to delete"),
+      event_id: calendarEventSchema.shape.id.describe("Event ID to delete"),
       confirmation: z.string().describe("Exact confirmation phrase, e.g. DELETE EVENT 123"),
+      notify_attendees: z.boolean().optional().describe("Request cancellation emails as the organizer. Defaults to false."),
+      notification_confirmation: z.string().optional().describe("When requesting emails in strict mode, use SEND CALENDAR CANCELLATION <event_id> TO <comma-separated addresses>."),
     },
     destructiveTool,
-    async ({ event_id, confirmation }) => {
+    async ({ event_id, confirmation, notify_attendees, notification_confirmation }) => {
       requireConfirmation(confirmation, `DELETE EVENT ${event_id}`);
-      await calendar.deleteEvent(event_id);
+      await calendar.deleteEvent(String(event_id), notify_attendees ? (recipients) => {
+        requireExternalConfirmationForRecipients(options, notification_confirmation, recipients, `SEND CALENDAR CANCELLATION ${event_id} TO`);
+      } : undefined);
       return textResult(`Deleted event ${event_id}`);
     },
     textOutputSchema

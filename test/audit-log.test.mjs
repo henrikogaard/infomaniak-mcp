@@ -113,6 +113,7 @@ test("safeHandler audits thrown errors without exposing secret input", async () 
 
 test("audit helpers redact sensitive values and classify tool risk", () => {
   assert.deepEqual(classifyAuditRisk("calendar_update_event"), ["write", "external_send"]);
+  assert.equal(redactAuditValue("SEND CALENDAR CANCELLATION 42 TO guest@example.test", "notification_confirmation"), "[redacted]");
   assert.equal(redactAuditValue("Private event", "title"), "[redacted]");
   assert.equal(redactAuditValue("Private event notes", "description"), "[redacted]");
   assert.equal(
@@ -124,7 +125,7 @@ test("audit helpers redact sensitive values and classify tool risk", () => {
   assert.equal(redactAuditValue("Private body", "body"), "[redacted]");
   assert.deepEqual(
     classifyAuditRisk("calendar_delete_event", { readOnlyHint: false, destructiveHint: true }),
-    ["write", "destructive"]
+    ["write", "destructive", "external_send"]
   );
   assert.deepEqual(
     classifyAuditRisk("calendar_list_events", { readOnlyHint: true, destructiveHint: false }),

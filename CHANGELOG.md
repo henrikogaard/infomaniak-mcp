@@ -4,6 +4,8 @@
 
 ### Added
 - `calendar_get_event` reads one event by ID, including guest responses when available.
+- Calendar list and detail reads show booked room names when available.
+- Organizers can replace the guest list with exact confirmation and request cancellation emails when deleting an event.
 
 ### Fixed
 - Calendar creation respects the default calendar, includes the organizer only once and stops invitations when the profile lacks a valid organizer email. Solo events still work without a profile email.
