@@ -1,13 +1,13 @@
-# 2.0 Release Checklist
+# 2.1 Release Checklist
 
 This checklist is for launching `@henrikogard/infomaniak-mcp` as the stable user-scoped Infomaniak kSuite MCP server.
 
 ## Release Scope
 
-Version `2.0.1` is the user productivity MCP. It includes:
+Version `2.1.0` supports the following user workflows.
 
 - kDrive file operations, share links, versions, trash restore, comments, recents, activity, page tools, and resource-link downloads.
-- Calendar event CRUD with attendees, recurrence rules, and reminder offsets.
+- Calendar event details, room names, confirmed guest changes, cancellation emails, recurrence rules and reminder offsets.
 - CalDAV task CRUD.
 - Mail API first query/read/search/send, draft saving, folder management, sender cleanup, spam cleanup, filters, and single-message move/delete/flag.
 - IMAP/SMTP fallback for attachment download/sending, draft attachments, full-body search, and fallback message/folder operations.
@@ -61,7 +61,7 @@ Expected:
 - `resources/templates/list` succeeds.
 - `infomaniak_help` is advertised.
 - `infomaniak_temp_file` resource template is advertised.
-- Tool count depends on credentials and filters. With all stable services configured, expect 100 tools and 3 prompts. Swiss Transfer adds 2 tools only when explicitly enabled.
+- Tool count depends on credentials and filters. With all stable services configured, expect 105 tools and 3 prompts. Swiss Transfer adds 2 tools only when explicitly enabled.
 
 ## Non-Destructive Smoke
 

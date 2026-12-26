@@ -208,6 +208,7 @@ function validateReadOnlyToolMetadata(toolsByName) {
     "kdrive_recent_context",
     "calendar_list_calendars",
     "calendar_list_events",
+    "calendar_get_event",
     "meeting_brief",
     "contacts_list_address_books",
     "contacts_list",

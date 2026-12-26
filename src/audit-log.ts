@@ -203,7 +203,7 @@ function shouldRedactKey(key: string): boolean {
     normalized === "privatekey" ||
     normalized === "recaptchatoken" ||
     normalized === "selectiontoken" ||
-    normalized === "confirmation" ||
+    normalized.endsWith("confirmation") ||
     normalized === "base64content" ||
     normalized === "contentbase64" ||
     normalized === "audiobase64" ||
@@ -264,7 +264,8 @@ function isExternalSendTool(toolName: string): boolean {
     toolName === "kmeet_create_room" ||
     toolName === "kmeet_schedule_room" ||
     toolName === "calendar_create_event" ||
-    toolName === "calendar_update_event";
+    toolName === "calendar_update_event" ||
+    toolName === "calendar_delete_event";
 }
 
 function redactUrlLike(value: string): string {

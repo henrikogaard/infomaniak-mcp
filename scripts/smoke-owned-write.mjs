@@ -316,20 +316,18 @@ async function main() {
     }
 
     if (hasTool(availableTools, "calendar_create_event")) {
-      await runCheck("Calendar create/update/delete owned event", async () => {
-        const calendars = parseJsonContent(await callTool(client, "calendar_list_calendars", {}));
-        const calendar = calendars[0];
-        if (!calendar?.id) throw new Error("No calendar available");
+      await runCheck("Calendar create/read/update/delete owned event", async () => {
         const start = new Date(Date.now() + 36 * 60 * 60 * 1000);
         const end = new Date(start.getTime() + 30 * 60 * 1000);
         const event = parseJsonContent(await callTool(client, "calendar_create_event", {
-          calendar_id: String(calendar.id),
           title: marker,
           start: toYmdHms(start),
           end: toYmdHms(end),
           description: "Owned write smoke event",
         }));
         created.calendarEventIds.push(String(event.id));
+        const detail = parseJsonContent(await callTool(client, "calendar_get_event", { event_id: String(event.id) }));
+        if (detail.title !== marker) throw new Error("Unexpected calendar event title");
 
         const updated = parseJsonContent(await callTool(client, "calendar_update_event", {
           event_id: String(event.id),
@@ -339,7 +337,7 @@ async function main() {
 
         await callTool(client, "calendar_delete_event", { event_id: String(event.id), confirmation: `DELETE EVENT ${event.id}` });
         created.calendarEventIds = created.calendarEventIds.filter((id) => id !== String(event.id));
-        return { calendarId: calendar.id, eventIdPresent: Boolean(event.id), updatedTitle: updated.title, cleanup: "deleted created event" };
+        return { calendarId: detail.calendar_id, eventIdPresent: Boolean(event.id), updatedTitle: updated.title, cleanup: "deleted created event" };
       });
     }
 

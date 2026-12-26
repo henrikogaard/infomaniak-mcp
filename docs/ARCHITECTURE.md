@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the 2.0 runtime architecture for `@henrikogard/infomaniak-mcp`.
+This document describes the 2.1 runtime architecture for `@henrikogard/infomaniak-mcp`.
 
 The server is a local STDIO MCP server. It is intentionally user-scoped: it helps one Infomaniak user work with their own kSuite data. Tenant administration, organization-wide mail security, domains, hosting, and governance workflows belong in the admin-focused companion project, [`infomaniak-admin-mcp`](https://github.com/henrikogaard/infomaniak-admin-mcp).
 
@@ -222,8 +222,6 @@ flowchart LR
 Filtering changes only what the MCP client sees. It is not a substitute for least-privilege Infomaniak tokens or separate DAV/mail credentials.
 
 ## Launch Defaults
-
-For 2.0:
 
 - Stable user-facing tools are enabled by credentials.
 - Swiss Transfer remains opt-in experimental.

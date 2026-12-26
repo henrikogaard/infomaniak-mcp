@@ -35,7 +35,7 @@ export function registerWorkflowPrompts(server: McpServer): void {
     ({ lookahead_days, attendee_or_topic }) => textPrompt(
       [
         `Prepare a meeting brief for the next ${lookahead_days ?? "7"} days${attendee_or_topic ? ` focused on ${attendee_or_topic}` : ""}.`,
-        "Use calendar_list_events for the date window first, then contacts_search for attendee context.",
+        "Use calendar_list_events for the date window, calendar_get_event for guests on relevant meetings, then contacts_search for attendee context.",
         "Use mail_query with sender or free-text filters only after the relevant people or topics are identified.",
         "Return agenda context, likely participants, open questions, and recent related messages without reading full mail bodies unless necessary.",
       ].join("\n")

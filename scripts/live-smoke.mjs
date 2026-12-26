@@ -67,6 +67,7 @@ const expectedTools = [
   "kdrive_rename",
   "calendar_list_calendars",
   "calendar_list_events",
+  "calendar_get_event",
   "calendar_create_event",
   "calendar_update_event",
   "calendar_delete_event",
@@ -329,12 +330,12 @@ async function main() {
       }
     }
 
-    const calendars = await runCheck("calendar_list_calendars", async () => {
+    const calendar = await runCheck("calendar_list_calendars", async () => {
       const data = parseJsonContent(await callTool(client, "calendar_list_calendars", {}));
-      return data.slice(0, 5);
+      const selected = data.find((entry) => entry.default === true) ?? data[0];
+      return selected?.id == null ? null : { id: selected.id };
     });
 
-    const calendar = Array.isArray(calendars) ? calendars[0] ?? null : null;
     const start = new Date(Date.now() + 60 * 60 * 1000);
     const end = new Date(start.getTime() + 30 * 60 * 1000);
     const startIso = start.toISOString().slice(0, 16);
@@ -352,19 +353,24 @@ async function main() {
     });
 
     if (mode === "full" && calendar) {
+      const title = `MCP Smoke ${temp.mailSubject}`;
       const createdEvent = await runCheck("calendar_create_event", async () => {
         const data = parseJsonContent(await callTool(client, "calendar_create_event", {
-          title: `MCP Smoke ${temp.mailSubject}`,
+          title,
           start: startIso,
           end: endIso,
           description: "Temporary event created by live smoke test",
-          calendar_id: String(calendar.id),
         }));
         temp.calendarEventId = data.id;
-        return { id: data.id, title: data.title };
+        return { id: data.id, title };
       }, { cleanup: "delete" });
 
       if (createdEvent) {
+        await runCheck("calendar_get_event", async () => {
+          const data = parseJsonContent(await callTool(client, "calendar_get_event", { event_id: String(createdEvent.id) }));
+          if (data.title !== title) throw new Error("Unexpected calendar event title");
+          return { id: data.id };
+        });
         await runCheck("calendar_update_event", async () => {
           const data = parseJsonContent(await callTool(client, "calendar_update_event", {
             event_id: String(createdEvent.id),

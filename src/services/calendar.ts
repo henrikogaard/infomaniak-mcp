@@ -9,8 +9,9 @@ interface ApiResponse {
 }
 
 interface Calendar {
-  id: string;
+  id: string | number;
   name: string;
+  default?: boolean;
   color?: string;
   [key: string]: unknown;
 }
@@ -31,13 +32,16 @@ const alarmSchema = z.object({
   uuid: z.string().nullish(),
 });
 
-const eventSchema = z.looseObject({
-  id: z.union([z.string(), z.number()]),
+export const calendarIdSchema = z.union([z.string().trim().min(1), z.int()]);
+
+export const calendarEventSchema = z.looseObject({
+  id: z.union([z.string().min(1), z.int()]),
   title: z.string(),
   start: z.string().min(1),
   end: z.string().min(1),
   description: z.string().nullish(),
   location: z.string().nullish(),
+  bookable_resource_name: z.string().nullish(),
   private: z.boolean().optional(),
   type: z.string().nullish(),
   fullday: z.boolean().nullish(),
@@ -49,9 +53,10 @@ const eventSchema = z.looseObject({
   // Other alarm formats may still be explicitly cleared or replaced.
   alarms: z.array(z.unknown()).nullish(),
 });
-const eventForUpdateSchema = eventSchema.required({ attendees: true });
+// A successful POST can return just the new ID. Keep any other fields it includes.
+const createdEventSchema = calendarEventSchema.pick({ id: true });
 
-type CalendarEvent = z.infer<typeof eventSchema>;
+type CalendarEvent = z.infer<typeof calendarEventSchema>;
 type Attendee = z.infer<typeof attendeeSchema>;
 
 /** A reminder as the create and update calls take it. It is not the shape the API returns (see Alarm). */
@@ -78,8 +83,9 @@ export class CalendarService {
    * than guessed: a wrong default (this used to be Europe/Zurich) silently moves events and free windows by hours.
    * Same rule as kmeet_schedule_room.
    */
-  private async getUserProfile(): Promise<{ timezone: string; email: string }> {
-    if (this.timezone !== null && this.userEmail !== null) {
+  private async getUserProfile(requireEmail = false): Promise<{ timezone: string; email: string }> {
+    // A cached timezone is enough for solo events. Recheck a missing email before inviting guests.
+    if (this.timezone !== null && this.userEmail !== null && (!requireEmail || this.userEmail)) {
       return { timezone: this.timezone, email: this.userEmail };
     }
     const howToContinue =
@@ -103,7 +109,10 @@ export class CalendarService {
       );
     }
     this.timezone = name.trim();
-    this.userEmail = typeof profile.email === "string" ? profile.email : "";
+    this.userEmail = z.string().trim().pipe(z.email()).safeParse(profile.email).data ?? "";
+    if (requireEmail && !this.userEmail) {
+      throw new Error("A valid organizer email is required in your Infomaniak profile. Nothing was changed.");
+    }
     return { timezone: this.timezone, email: this.userEmail };
   }
 
@@ -123,11 +132,16 @@ export class CalendarService {
       return this.calendarCache.calendars;
     }
 
-    const res = (await this.api.get(
-      "/1/calendar/pim/calendar"
-    )) as ApiResponse;
-    const data = (res.data ?? {}) as { calendars?: Calendar[] };
-    const calendars = data.calendars ?? [];
+    let res: ApiResponse;
+    try {
+      res = (await this.api.get("/1/calendar/pim/calendar")) as ApiResponse;
+    } catch (error) {
+      throw new Error(`Could not list calendars (${apiFailureReason(error)}).`, { cause: error });
+    }
+    const calendars = (res?.data as { calendars?: Calendar[] } | undefined)?.calendars;
+    if (res?.result === "error" || !Array.isArray(calendars)) {
+      throw new Error("The provider did not return a calendar list.");
+    }
     this.calendarCache = { calendars, expiresAt: Date.now() + this.calendarCacheMs };
     return calendars;
   }
@@ -148,7 +162,43 @@ export class CalendarService {
       return (res.data ?? []) as CalendarEvent[];
     }));
 
-    return eventGroups.flat();
+    return this.withRoomNames(eventGroups.flat());
+  }
+
+  async getEvent(eventId: string): Promise<CalendarEvent> {
+    const event = await this.readEvent(`/1/calendar/pim/event/${apiPathSegment(eventId)}`, eventId);
+    const [detail] = await this.withRoomNames([event]);
+    return detail;
+  }
+
+  // Room permissions can differ from calendar permissions. A failed directory
+  // lookup must not hide an event or send a display label back on a PUT.
+  private async withRoomNames(events: CalendarEvent[]): Promise<CalendarEvent[]> {
+    if (!events.some((event) => event.bookable_resource_id)) return events;
+    const names = new Map<string, string>();
+    try {
+      const res = await this.api.get("/1/calendar/pim/bookable-resources/all", { "with[]": "permission" }) as ApiResponse;
+      if (res?.result !== "error" && Array.isArray(res?.data)) {
+        for (const room of res.data) {
+          if (typeof room?.uuid === "string" && typeof room.name === "string") names.set(room.uuid, room.name);
+        }
+      }
+    } catch {
+      // Names are optional. The booking ID and location are still available.
+    }
+    return events.map((event) => event.bookable_resource_id
+      ? { ...event, bookable_resource_name: names.get(String(event.bookable_resource_id)) ?? null }
+      : event);
+  }
+
+  private async defaultCalendarId(): Promise<string> {
+    const calendars = await this.listCalendars();
+    const selected = calendars.find((calendar) => calendar?.default === true) ?? calendars[0];
+    const id = calendarIdSchema.safeParse(selected?.id);
+    if (!id.success) {
+      throw new Error("No usable default calendar was found. Specify calendar_id. No event was created.");
+    }
+    return String(id.data);
   }
 
   async createEvent(params: {
@@ -161,24 +211,14 @@ export class CalendarService {
     fullDay?: boolean;
     recurrenceRule?: string;
     reminderMinutes?: number[];
-  }): Promise<CalendarEvent> {
-    const { timezone, email } = await this.getUserProfile();
-    const calendars = await this.listCalendars();
-    const calendarId = params.calendarId ?? String(calendars[0]?.id);
+  }): Promise<z.infer<typeof createdEventSchema>> {
+    const attendees = params.attendees ?? [];
+    const { timezone, email } = await this.getUserProfile(attendees.length > 0);
+    const calendarId = params.calendarId ?? await this.defaultCalendarId();
 
-    const attendeeList: Attendee[] = [
-      { address: email, className: "Organizer", name: email, organizer: true, state: "ACCEPTED" },
-    ];
-    if (params.attendees) {
-      for (const addr of params.attendees) {
-        attendeeList.push({
-          address: addr,
-          className: "Attendee",
-          name: addr,
-          organizer: false,
-          state: "NEEDS-ACTION",
-        });
-      }
+    const attendeeList: Attendee[] = [];
+    if (attendees.length > 0) {
+      attendeeList.push(newOrganizer(email), ...uniqueGuests(attendees, email).map(newGuest));
     }
 
     // A full-day event is a date, not a moment, so its date is kept as given, as in updateEvent.
@@ -197,18 +237,56 @@ export class CalendarService {
       timezone_start: timezone,
       timezone_end: timezone,
       attendees: attendeeList,
+      notifyAttendees: attendeeList.length > 1,
     };
     addRecurrenceAndReminders(body, {
       recurrenceRule: params.recurrenceRule,
       reminderMinutes: params.reminderMinutes,
     });
 
-    const res = (await this.api.post("/1/calendar/pim/event", body)) as ApiResponse;
-    return res.data as CalendarEvent;
+    let res: ApiResponse;
+    try {
+      res = (await this.api.post("/1/calendar/pim/event", body)) as ApiResponse;
+    } catch (error) {
+      throw new Error(`Calendar creation failed (${apiFailureReason(error)}). Check the calendar before retrying.`, { cause: error });
+    }
+    const created = createdEventSchema.safeParse(res?.data);
+    if (res?.result === "error" || !created.success) {
+      throw new Error("Calendar creation was not confirmed. Check the calendar before retrying.");
+    }
+    return created.data;
   }
 
-  async deleteEvent(eventId: string): Promise<void> {
-    await this.api.delete(`/1/calendar/pim/event/${apiPathSegment(eventId)}`);
+  async deleteEvent(eventId: string, confirmCancellation?: (recipients: string[]) => void | Promise<void>): Promise<void> {
+    let path = `/1/calendar/pim/event/${apiPathSegment(eventId)}`;
+    if (confirmCancellation) {
+      const current = await this.readEvent(path, eventId);
+      const calendarId = calendarIdSchema.safeParse(current.calendar_id);
+      if (!calendarId.success || !current.attendees?.length) {
+        throw new Error("Cannot confirm the calendar and guests for a cancellation. Nothing was deleted.");
+      }
+      const { email } = await this.getUserProfile(true);
+      requireOrganizer(current.attendees, email);
+      const recipients = guestAddresses(current.attendees, email);
+      if (!recipients.length) throw new Error("There are no guests to notify. Nothing was deleted.");
+      await confirmCancellation(recipients);
+      path += "?" + new URLSearchParams({ calendar_id: String(calendarId.data) });
+    }
+
+    let res: ApiResponse;
+    try {
+      res = await this.api.request(path, {
+        method: "DELETE",
+        disableRetry: true,
+        ...(confirmCancellation && {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ notifyAttendees: true, imip_request: true }),
+        }),
+      }) as ApiResponse;
+    } catch (error) {
+      throw new Error(`Calendar deletion failed (${apiFailureReason(error)}). Check the event before retrying.`, { cause: error });
+    }
+    if (res?.result === "error") throw new Error("Calendar deletion was not confirmed. Check the event before retrying.");
   }
 
   async updateEvent(eventId: string, params: {
@@ -220,17 +298,33 @@ export class CalendarService {
     clearRecurrence?: boolean;
     reminderMinutes?: number[];
     clearReminders?: boolean;
+    attendees?: string[];
     notifyAttendees?: boolean;
-  }, confirmRecipients: (addresses: string[]) => void | Promise<void>): Promise<CalendarEvent> {
+  }, confirmRecipients: (addresses: string[], replacement?: string[]) => void | Promise<void>): Promise<CalendarEvent> {
     const path = `/1/calendar/pim/event/${apiPathSegment(eventId)}`;
-    const { timezone, email } = await this.getUserProfile();
+    const { timezone, email } = await this.getUserProfile(params.attendees !== undefined);
     // Use one snapshot for confirmation and the PUT. A list result may be a
     // particular occurrence of a series and does not include the attendees.
-    const current = await this.readEventForUpdate(path, eventId);
-    const recipients = current.attendees
-      .map(({ address }) => address)
-      .filter((address) => address.toLowerCase() !== email.trim().toLowerCase());
-    if (recipients.length > 0) await confirmRecipients(recipients);
+    const current = await this.readEvent(path, eventId);
+    if (!current.attendees) {
+      throw new Error("The event details or attendee list are incomplete or invalid. Nothing was changed.");
+    }
+    const recipients = guestAddresses(current.attendees, email);
+    let replacement: string[] | undefined;
+    if (params.attendees !== undefined) {
+      const requested = uniqueGuests(params.attendees, email);
+      if (!sameGuests(recipients, requested)) {
+        if (current.attendees.length) requireOrganizer(current.attendees, email);
+        const previous = new Map(recipients.map((address) => [address.toLowerCase(), address]));
+        if (previous.size !== recipients.length) {
+          throw new Error("Multiple guest records share an address. Resolve them in Calendar before changing guests.");
+        }
+        // The confirmation must match the actual spelling of retained addresses.
+        replacement = requested.map((address) => previous.get(address.toLowerCase()) ?? address);
+      }
+    }
+    const affectsGuests = recipients.length > 0 || replacement !== undefined;
+    if (affectsGuests) await confirmRecipients(recipients, replacement);
 
     // The event keeps its own timezones, so new times are written in those, not in the account's.
     const startZone = current.timezone_start ?? timezone;
@@ -252,10 +346,10 @@ export class CalendarService {
       private: current.private,
       attendees: current.attendees,
       // Infomaniak's Calendar MCP explicitly sends both flags on PUT.
-      notifyAttendees: recipients.length > 0 && params.notifyAttendees === true,
+      notifyAttendees: affectsGuests && params.notifyAttendees === true,
       imip_request: false,
     };
-    for (const field of ["color", "attachments", "meet_room_url", "bookable_resource_id"]) {
+    for (const field of ["calendar_id", "color", "attachments", "meet_room_url", "bookable_resource_id"]) {
       if (current[field] != null) body[field] = current[field];
     }
     addRecurrenceAndReminders(body, {
@@ -266,33 +360,125 @@ export class CalendarService {
       clearReminders: params.clearReminders,
       fallbackAlarms: current.alarms,
     });
+    if (replacement) {
+      body.attendees = await this.replaceGuests(current.attendees, replacement, email);
+    }
 
     let res: ApiResponse;
     try {
       // Retrying after an ambiguous failure can send a second round of emails.
-      res = (await this.api.put(path, body, { disableRetry: recipients.length > 0 })) as ApiResponse;
+      res = (await this.api.put(path, body, { disableRetry: affectsGuests })) as ApiResponse;
     } catch (error) {
       throw new Error(`Calendar update failed (${apiFailureReason(error)}). Check the event before retrying.`, { cause: error });
     }
     if (res?.result === "error" || !res?.data) {
       throw new Error("Calendar update was not confirmed. Check the event before retrying.");
     }
+    if (replacement) {
+      // An accepted PUT can silently ignore changes to the guest list.
+      try {
+        const saved = await this.readEvent(path, eventId);
+        if (saved.attendees && sameGuests(guestAddresses(saved.attendees, email), replacement)) {
+          requireOrganizer(saved.attendees, email);
+          return saved;
+        }
+      } catch {
+        // A read error here must not suggest that the write never happened.
+      }
+      throw new Error("The update was submitted, but the saved guests could not be verified. Check the event before retrying.");
+    }
     return res.data as CalendarEvent;
   }
 
-  private async readEventForUpdate(path: string, eventId: string) {
+  private async replaceGuests(current: Attendee[], guests: string[], email: string): Promise<Attendee[]> {
+    const existing = new Map(current.map((attendee) => [attendee.address.toLowerCase(), attendee]));
+    const additions = guests.filter((address) => !existing.has(address.toLowerCase()));
+    const organizer = current.find((attendee) => attendee.organizer) ?? newOrganizer(email);
+    // Infomaniak needs an address-book contactId for new guests on PUT.
+    // Only consult contacts after confirmation and only when adding guests.
+    if (additions.length) {
+      let res: ApiResponse;
+      try {
+        res = await this.api.get("/1/calendar/pim/contact/all", { with: "emails" }) as ApiResponse;
+      } catch (error) {
+        throw new Error(`Could not resolve guest contacts (${apiFailureReason(error)}). Nothing was changed.`, { cause: error });
+      }
+      if (res?.result === "error" || !Array.isArray(res?.data)) {
+        throw new Error("Guest contacts are unavailable. Nothing was changed.");
+      }
+      const wanted = new Map(additions.map((address) => [address.toLowerCase(), address]));
+      for (const contact of res.data) {
+        if (!Array.isArray(contact?.emails)) continue;
+        for (const entry of contact.emails) {
+          if (typeof entry !== "string") continue;
+          const key = entry.trim().toLowerCase();
+          const address = wanted.get(key);
+          if (!address) continue;
+          const id = calendarIdSchema.safeParse(contact.id);
+          if (!id.success || (existing.has(key) && existing.get(key)?.contactId !== id.data)) {
+            throw new Error("A new guest has an invalid or ambiguous contact ID. Nothing was changed.");
+          }
+          existing.set(key, {
+            ...newGuest(address), contactId: id.data,
+            name: typeof contact.name === "string" ? contact.name : address,
+          });
+        }
+      }
+    }
+    return [organizer, ...guests.map((address) => {
+      const record = existing.get(address.toLowerCase());
+      if (!record) throw new Error("Save each new guest in your Infomaniak contacts before adding them. Nothing was changed.");
+      return record;
+    })];
+  }
+
+  private async readEvent(path: string, eventId: string) {
     let res: ApiResponse;
     try {
       res = (await this.api.get(path)) as ApiResponse;
     } catch (error) {
       throw new Error(`Could not read the event (${apiFailureReason(error)}). Nothing was changed.`, { cause: error });
     }
-    const event = eventForUpdateSchema.safeParse(res?.data);
+    const event = calendarEventSchema.safeParse(res?.data);
     if (res?.result === "error" || !event.success || String(event.data.id) !== eventId) {
       throw new Error("The event details or attendee list are incomplete or invalid. Nothing was changed.");
     }
     return event.data;
   }
+}
+
+function newOrganizer(email: string): Attendee {
+  return { address: email, className: "Organizer", name: email, organizer: true, state: "ACCEPTED" };
+}
+
+function newGuest(address: string): Attendee {
+  return { address, className: "Attendee", name: address, organizer: false, state: "NEEDS-ACTION" };
+}
+
+function guestAddresses(attendees: Attendee[], email: string): string[] {
+  return attendees.map(({ address }) => address).filter((address) => address.toLowerCase() !== email.toLowerCase());
+}
+
+function requireOrganizer(attendees: Attendee[], email: string): void {
+  const organizers = attendees.filter((attendee) => attendee.organizer);
+  if (organizers.length !== 1 || organizers[0].address.toLowerCase() !== email.toLowerCase()) {
+    throw new Error("Only the verified event organizer can change guests or send cancellations.");
+  }
+}
+
+function uniqueGuests(addresses: string[], email: string): string[] {
+  const included = new Set([email.toLowerCase()]);
+  return addresses.map((address) => address.trim()).filter((address) => {
+    const key = address.toLowerCase();
+    if (included.has(key)) return false;
+    included.add(key);
+    return true;
+  });
+}
+
+function sameGuests(left: string[], right: string[]): boolean {
+  const addresses = new Set(left.map((address) => address.toLowerCase()));
+  return left.length === right.length && right.every((address) => addresses.has(address.toLowerCase()));
 }
 
 // API errors may include the entire provider response. Keep it out of the tool and audit log.

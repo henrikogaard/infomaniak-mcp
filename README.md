@@ -12,9 +12,9 @@ For tenant/account administration, use the admin-focused companion repo: [`infom
 
 The split is intentional. If a workflow changes settings for other users, domains, hosting, organization-wide mail security, or account-level governance, it belongs in `infomaniak-admin-mcp`, not this user MCP.
 
-## Version 2.0.1
+## Version 2.1.0
 
-This branch targets `2.0.1`. Check `npm view @henrikogard/infomaniak-mcp version` for the current npm release. Until publication, use the source build below. Swiss Transfer remains experimental and hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
+Version 2.1.0 adds single-event reads, room names and confirmed guest changes. Check `npm view @henrikogard/infomaniak-mcp version` for the current npm release. Swiss Transfer remains experimental and hidden unless `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` is set.
 
 ### Upgrading from 1.x
 
@@ -37,7 +37,7 @@ Launch-readiness docs:
 | Service | Protocol | Tools | Description |
 |---------|----------|-------|-------------|
 | **kDrive** | REST API | 28 | Cloud storage — files plus scoped search, real cursor pages, sharing invitations, shared-with-me, share links, versions, trash restore, comments, recents, and activity |
-| **Calendar** | REST API | 5 | Calendar management — list, create, update, delete events with recurrence and reminders |
+| **Calendar** | REST API | 6 | List calendars and events, inspect guests and responses, and manage events with recurrence and reminders |
 | **Tasks** | CalDAV | 8 | Task management — list, search, view, create, update, complete, delete VTODO tasks |
 | **Mail** | Mail API + IMAP/SMTP fallback | 26 | Email — query/list mailboxes, metadata-first reads, search, send, native API attachments/draft attachments, folder management, bulk cleanup, spam cleanup, filters, and API-backed move/delete/flag |
 | **Contacts** | CardDAV | 8 | Address book — fast query, list, search, get, create, update, delete contacts with multiple emails/phones |
@@ -183,7 +183,7 @@ The server intentionally degrades by service. A partially configured setup is st
 | `INFOMANIAK_TOKEN` + `AI_PRODUCT_ID` | Euria AI tools |
 | `INFOMANIAK_TOKEN` + `ENABLE_EXPERIMENTAL_SWISSTRANSFER=1` | Experimental Swiss Transfer tools |
 
-With all stable credentials configured, the server currently advertises 100 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
+With all stable credentials configured, the server advertises 105 tools and 3 prompts. Enabling experimental Swiss Transfer adds 2 more tools.
 
 Set `INFOMANIAK_READONLY=1` when you want a safer, smaller tool surface. In that mode, the server still registers prompts and resources, but only tools explicitly annotated as read-only are advertised through `tools/list`; send, create, update, delete, upload, and other mutating tools are hidden.
 
@@ -251,16 +251,16 @@ Node.js 22.9.0 or newer is required.
 
 ### 1. Install
 
-After publication, run the pinned package with the following command.
+Run the pinned package with the following command.
 
 ```bash
-npx -y @henrikogard/infomaniak-mcp@2.0.1
+npx -y @henrikogard/infomaniak-mcp@2.1.0
 ```
 
 Or install it globally:
 
 ```bash
-npm install -g @henrikogard/infomaniak-mcp@2.0.1
+npm install -g @henrikogard/infomaniak-mcp@2.1.0
 mcp-server-infomaniak
 ```
 
@@ -505,14 +505,25 @@ Requires: `INFOMANIAK_TOKEN`
 | Tool | Description |
 |------|-------------|
 | `calendar_list_calendars` | List all available calendars |
-| `calendar_list_events` | List events in a date range (ISO 8601 dates) |
-| `calendar_create_event` | Create a new event with optional attendees, RRULE recurrence, and reminder offsets |
-| `calendar_update_event` | Edit an event and keep its attendees. Change or clear recurrence and reminders. Set `notify_attendees` to request update emails. |
-| `calendar_delete_event` | Delete a calendar event; requires exact confirmation |
+| `calendar_list_events` | Find events and their IDs in a date range (ISO 8601 dates) |
+| `calendar_get_event` | Read a single event by `event_id`, including guest responses when available |
+| `calendar_create_event` | Create an event on the default calendar or a specified `calendar_id`, with optional guests, RRULE recurrence, and reminder offsets |
+| `calendar_update_event` | Edit a meeting, change guests, or replace or clear recurrence and reminders |
+| `calendar_delete_event` | Delete an event with exact confirmation and optional cancellation emails |
+
+List and detail reads include `bookable_resource_name` for booked rooms. If the directory is unavailable or the room is unknown, the name is `null` and the booking ID and location remain available.
+
+#### Creating a meeting
+
+An explicit `calendar_id` takes precedence. Otherwise the server uses the calendar marked as default, falling back to the first calendar only if none is marked. Creation stops if the selected calendar has no usable ID.
+
+Inviting guests requires an organizer email in your Infomaniak profile. In strict mode confirm the addresses in the order supplied, for example `SEND CALENDAR INVITE TO ada@example.com,sam@example.com`. The server includes the organizer once and requests invitations only when there are other guests. You can create a solo event without a profile email.
 
 #### Updating a meeting with guests
 
-These safeguards are in the source build. The published 2.0.1 package can remove guests on update. Avoid editing meetings with guests on that version.
+Upgrade to 2.1.0 before editing meetings with guests. Versions 2.0.0 and 2.0.1 can remove guests on update.
+
+Use `calendar_list_events` to find the ID, then `calendar_get_event` to review the meeting. For example, pass `{"event_id":42}`. If the provider omits `attendees`, the guest list is unknown and edits are blocked. An empty array means the provider returned no attendees.
 
 Infomaniak can email guests even for a description change. By default the server requests no email, using the [official Calendar MCP's notification flags](https://github.com/Infomaniak/mcp-server-calendar/blob/242699f0c49daeec6327fc89c38bf253c8b72bfe/src/calendar-client.ts#L221-L270). A guest's calendar may stay out of date without an email. Set `notify_attendees: true` when guests should receive the change.
 
@@ -523,7 +534,28 @@ Strict mode requires confirmation for both choices. If you omit `confirmation` o
 | Request no email (default) | `UPDATE CALENDAR EVENT 42 WITH ada@example.com,sam@example.com` |
 | Request email | `SEND CALENDAR UPDATE 42 TO ada@example.com,sam@example.com` |
 
-The addresses come from the current event in provider order, excluding your own profile address. A changed recipient list invalidates the previous phrase. Solo events need no confirmation. An unreadable or missing attendee list stops the edit even if strict mode is off. If a guest update fails, check the event before retrying to avoid duplicate emails.
+The addresses come from the current event in provider order, excluding your own profile address. A changed recipient list invalidates the previous phrase. Edits that keep an event solo need no confirmation. An unreadable or missing attendee list stops the edit even if strict mode is off.
+
+#### Changing guests
+
+Omit `attendees` to keep everyone. To replace the guest list, pass all the addresses to retain or add. Use `[]` to remove all guests. The server keeps the organizer and existing guests' responses and optional flags. For a meeting with attendees, only the organizer can change the guest list.
+
+Membership changes always require exact confirmation, even with strict sends disabled. Review the returned phrase before submitting it again. For example, to add Sam to a meeting with Ada and request email, use the following arguments with `calendar_update_event`.
+
+```json
+{
+  "event_id": 42,
+  "attendees": ["ada@example.com", "sam@example.com"],
+  "notify_attendees": true,
+  "confirmation": "CHANGE AND NOTIFY CALENDAR GUESTS 42 FROM ada@example.com TO ada@example.com,sam@example.com"
+}
+```
+
+New guests on an existing event must match saved contacts. After confirmation, the server looks up their [required contact IDs](https://github.com/Infomaniak/mcp-server-calendar/commit/a9bef2d19a7485c6a6765be6fc6ee915abf3cbbe). It reads the saved event again to check membership. If verification fails, inspect the event before retrying to avoid duplicate mail.
+
+#### Cancelling a meeting
+
+`calendar_delete_event` always requires `confirmation` such as `DELETE EVENT 42`. By default it sends no request for cancellation emails. Organizers can set `notify_attendees` to `true`. In strict mode they must also supply `notification_confirmation`, for example `SEND CALENDAR CANCELLATION 42 TO ada@example.com,sam@example.com`. The server checks the current calendar and guests before requesting email. A successful response does not prove delivery.
 
 ### Mail
 
@@ -806,6 +838,7 @@ Registered only when the backing service is also registered. These are read-only
 **"Reschedule tomorrow's standup to 10am"**
 ```
 → calendar_list_events (tomorrow)
+→ calendar_get_event (check the meeting and its guests)
 → calendar_update_event (change start/end times, set notify_attendees to true to email guests)
 → If confirmation is required, review the guest list and repeat with the exact phrase
 ```
@@ -894,8 +927,9 @@ Registered only when the backing service is also registered. These are read-only
 → kdrive_search (find the audio file)
 → kdrive_download_file (get the audio as base64)
 → ai_transcribe (Whisper transcription, all on Swiss infra)
-→ calendar_list_events (yesterday — get meeting + attendees)
-→ mail_send (email transcript to all attendees)
+→ calendar_list_events (find yesterday's meeting)
+→ calendar_get_event (review attendees and confirm recipients)
+→ mail_send (email the transcript to the confirmed recipients)
 ```
 
 **"Share the presentation with the client securely"**
