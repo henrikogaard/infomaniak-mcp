@@ -28,6 +28,7 @@ import type {
   MailUid,
   SendMessageParams,
 } from "./mail.js";
+import { MailSendUncertain } from "./mail-send-uncertain.js";
 
 interface HybridMailServiceOptions {
   api?: Partial<MailToolService>;
@@ -304,7 +305,8 @@ export class HybridMailService implements MailToolService {
         const result = apiCall();
         if (result) return await result;
       } catch (error) {
-        if (!this.legacy) throw error;
+        // An uncertain send may have gone out, so it must not go out again over SMTP.
+        if (!this.legacy || error instanceof MailSendUncertain) throw error;
         if (!(await this.legacyServesMailbox(mailboxUuid))) {
           throw new Error(
             `Mail API failed to ${operation} for mailbox ${mailboxUuid ?? "(default)"}: ${formatError(error)} ` +
