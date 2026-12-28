@@ -893,7 +893,7 @@ export class MailApiService implements Partial<MailToolService> {
 
   private async resolveTrashFolder(mailboxUuid: string): Promise<MailFolder & { id: string }> {
     const folders = await this.listFolders(mailboxUuid);
-    const trash = folders.find((folder) => isTrashFolder(folder));
+    const trash = findTrashFolder(folders);
     if (!trash?.id) {
       throw new Error("Could not find the Trash folder for this mailbox.");
     }
@@ -1187,11 +1187,18 @@ function findFolderOrThrow(folders: MailFolder[], folder: string): MailFolder {
   return match;
 }
 
-function isTrashFolder(folder: MailFolder): boolean {
-  const candidates = [folder.id, folder.path, folder.name, folder.role, folder.specialUse]
-    .filter((value): value is string => typeof value === "string")
-    .map((value) => value.toLowerCase());
-  return candidates.some((value) => value === "trash" || value === "\\trash" || value.includes("trash"));
+/**
+ * The mailbox's own Trash folder: the one with the Trash role, else the one named exactly Trash. A folder that only
+ * has "trash" in its name, or a subfolder called Trash, must not receive deleted mail in its place.
+ */
+function findTrashFolder(folders: MailFolder[]): MailFolder | undefined {
+  // The Mail API answers role: null for an ordinary folder.
+  const is = (value: string | null | undefined, ...names: string[]) => names.includes(value?.toLowerCase() ?? "");
+  return (
+    folders.find((folder) => is(folder.role, "trash", "\\trash") || is(folder.specialUse, "trash", "\\trash")) ??
+    folders.find((folder) => is(folder.path, "trash")) ??
+    folders.find((folder) => is(folder.name, "trash"))
+  );
 }
 
 function normalizeSenderCriteria(sender: string): NormalizedSenderCriteria {
