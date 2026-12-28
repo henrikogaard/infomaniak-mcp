@@ -105,7 +105,8 @@ interface RawMessage {
   cc?: RawAddress[];
   bcc?: RawAddress[];
   date?: string;
-  body?: string;
+  /** A string, or { value, type: "text/html" | "text/plain", subBody } with no html field. */
+  body?: string | { value?: string; type?: string; subBody?: unknown } | null;
   html?: string;
   preview?: string;
   has_attachments?: boolean;
@@ -338,6 +339,7 @@ export class MailApiService implements Partial<MailToolService> {
       `${messagePath}?prefered_format=${preferredFormat}&with=${withValues.join(",")}`
     );
     const message = response.data ?? {};
+    const body = messageBody(message);
     return {
       subject: message.subject ?? "(no subject)",
       from: formatAddresses(message.from),
@@ -346,8 +348,8 @@ export class MailApiService implements Partial<MailToolService> {
       bcc: formatAddressList(message.bcc),
       date: message.date ?? "",
       messageId: message.msg_id ?? message.message_id ?? String(message.uid ?? ""),
-      text: includeBody && bodyFormat !== "html" ? truncateBody(message.body ?? "", options.maxBodyChars) : "",
-      html: includeBody && bodyFormat !== "text" ? truncateBody(message.html ?? "", options.maxBodyChars) : "",
+      text: includeBody && bodyFormat !== "html" ? truncateBody(body.text || stripHtml(body.html), options.maxBodyChars) : "",
+      html: includeBody && bodyFormat !== "text" ? truncateBody(body.html, options.maxBodyChars) : "",
       attachments: summarizeApiAttachments(message),
       preview: message.preview,
       seen: message.seen,
@@ -1595,6 +1597,33 @@ function chunk<T>(values: T[], size: number): T[][] {
 
 function toBasicHtml(text: string): string {
   return `<html><body><div style="font-family: Helvetica, Arial, sans-serif; font-size: 14px;">${escapeHtml(text).replace(/\n/g, "<br>")}</div></body></html>`;
+}
+
+/** Splits a Mail API message into plain text and HTML, whichever shape the body has. */
+function messageBody(message: RawMessage): { text: string; html: string } {
+  const body = message.body;
+  const html = message.html ?? "";
+  if (typeof body === "string") {
+    return { text: body, html };
+  }
+  const value = body?.value ?? "";
+  return /html/i.test(body?.type ?? "") ? { text: "", html: html || value } : { text: value, html };
+}
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|tr|li)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function truncateBody(value: string, maxChars?: number): string {
