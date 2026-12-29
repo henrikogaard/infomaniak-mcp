@@ -414,11 +414,11 @@ function replaceAllVCardProperties(data: string, property: string, replacementLi
 }
 
 /**
- * The lines of a vCard. Only CRLF and LF end a line. A multiline regex would also break on U+2028,
- * U+2029 and a lone CR, and so read text inside a value as a property of its own.
+ * The lines of a vCard, each with its folded continuation lines. Only CRLF and LF end a line. A multiline
+ * regex would also break on U+2028, U+2029 and a lone CR, and so read text inside a value as a property of its own.
  */
 function splitVCardLines(data: string): string[] {
-  return data.split(/\r?\n/);
+  return data.split(/\r?\n(?![ \t])/);
 }
 
 function replaceOrInsertVCardProperty(data: string, property: string, replacementLine: string): string {
