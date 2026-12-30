@@ -404,9 +404,7 @@ function uniqueNonEmpty(values: string[]): string[] {
 }
 
 function replaceAllVCardProperties(data: string, property: string, replacementLines: string[]): string {
-  const withoutExisting = splitVCardLines(data)
-    .filter((line) => !new RegExp(`^${property}(?:[;:]|$)`, "i").test(line))
-    .join("\r\n");
+  const withoutExisting = removeVCardProperty(splitVCardLines(data), property).join("\r\n");
   if (replacementLines.length === 0) {
     return withoutExisting;
   }
@@ -414,21 +412,44 @@ function replaceAllVCardProperties(data: string, property: string, replacementLi
 }
 
 /**
- * The lines of a vCard. Only CRLF and LF end a line. A multiline regex would also break on U+2028,
- * U+2029 and a lone CR, and so read text inside a value as a property of its own.
+ * The lines of a vCard, each with its folded continuation lines. Only CRLF and LF end a line. A multiline
+ * regex would also break on U+2028, U+2029 and a lone CR, and so read text inside a value as a property of its own.
  */
 function splitVCardLines(data: string): string[] {
-  return data.split(/\r?\n/);
+  return data.split(/\r?\n(?![ \t])/);
+}
+
+/** Apple Contacts writes grouped lines such as `item1.EMAIL;type=INTERNET:a@b` and `item1.X-ABLabel:Home`. */
+const VCARD_GROUP = "(?:[A-Za-z0-9-]+\\.)?";
+
+function vCardLineGroup(line: string): string | undefined {
+  return /^([A-Za-z0-9-]+)\.[A-Za-z0-9-]+[;:]/.exec(line)?.[1].toLowerCase();
+}
+
+/**
+ * Drops every line of the property. When a dropped line was in a group, the group's label goes too,
+ * unless another property still uses that group.
+ */
+function removeVCardProperty(lines: string[], property: string): string[] {
+  const propertyLine = new RegExp(`^${VCARD_GROUP}${property}(?:[;:]|$)`, "i");
+  const labelLine = /^[A-Za-z0-9-]+\.X-ABLabel[;:]/i;
+  const kept = lines.filter((line) => !propertyLine.test(line));
+  const removedGroups = new Set(lines.filter((line) => propertyLine.test(line)).map(vCardLineGroup));
+  const usedGroups = new Set(kept.filter((line) => !labelLine.test(line)).map(vCardLineGroup));
+  return kept.filter((line) => {
+    const group = vCardLineGroup(line);
+    return !(labelLine.test(line) && removedGroups.has(group) && !usedGroups.has(group));
+  });
 }
 
 function replaceOrInsertVCardProperty(data: string, property: string, replacementLine: string): string {
-  const pattern = new RegExp(`^${property}[^:]*:`, "i");
+  const pattern = new RegExp(`^(${VCARD_GROUP})${property}[^:]*:`, "i");
   const lines = splitVCardLines(data);
   const index = lines.findIndex((line) => pattern.test(line));
   if (index === -1) {
     return insertBeforeEnd(data, replacementLine);
   }
-  lines[index] = replacementLine;
+  lines[index] = `${pattern.exec(lines[index])?.[1] ?? ""}${replacementLine}`;
   return lines.join("\r\n");
 }
 
@@ -460,7 +481,7 @@ function parseVCard(vc: DAVVCard): Contact {
 
   const getAll = (field: string): string[] => {
     // "s" lets the value hold any character, so a line is never cut short at U+2028 or a lone CR.
-    const pattern = new RegExp(`^${field}[^:]*:(.*)$`, "is");
+    const pattern = new RegExp(`^${VCARD_GROUP}${field}[^:]*:(.*)$`, "is");
     return lines.flatMap((line) => {
       const match = line.match(pattern);
       return match ? [unescapeVCardText(match[1].trim())] : [];
