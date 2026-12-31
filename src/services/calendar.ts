@@ -1,7 +1,17 @@
 import { z } from "zod";
 import type { Config } from "../config.js";
 import { apiPathSegment, InfomaniakAPI, InfomaniakAPIError } from "./infomaniak-api.js";
-import { convertWallClock, hasExplicitOffset, isValidTimezone, offsetToWallClock } from "./calendar-time.js";
+import {
+  convertWallClock,
+  DAY_MS,
+  hasExplicitOffset,
+  isValidTimezone,
+  msToNaive,
+  naiveToMs,
+  offsetToWallClock,
+  splitWindows,
+} from "./calendar-time.js";
+import { computeFreeWindows, parseClockTime, parseWeekdays, type FreeWindow } from "./calendar-availability.js";
 
 interface ApiResponse {
   result?: string;
@@ -199,6 +209,123 @@ export class CalendarService {
       throw new Error("No usable default calendar was found. Specify calendar_id. No event was created.");
     }
     return String(id.data);
+  }
+
+  /**
+   * Text search over events in a date window. The Calendar API has no text search, so this
+   * lists the window (60 days per request) and matches title, description and location
+   * locally (the event list does not return attendees). All words in the query must appear.
+   */
+  async searchEvents(params: {
+    query: string;
+    from?: string;
+    to?: string;
+    calendarId?: string;
+    limit?: number;
+  }): Promise<{ from: string; to: string; scannedCount: number; truncated: boolean; events: CalendarEvent[] }> {
+    const terms = params.query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) {
+      throw new Error("Search query must not be empty.");
+    }
+    const nowMs = Date.now();
+    const fromMs = params.from
+      ? naiveToMs(await this.wallClock(params.from))
+      : naiveToMs(new Date(nowMs - 30 * DAY_MS).toISOString());
+    const toMs = params.to
+      ? naiveToMs(await this.wallClock(params.to))
+      : naiveToMs(new Date(nowMs + 180 * DAY_MS).toISOString());
+    if (fromMs === undefined || toMs === undefined) {
+      throw new Error("from and to must be ISO 8601 dates or date-times.");
+    }
+    if (toMs <= fromMs) {
+      throw new Error("to must be after from.");
+    }
+    if (toMs - fromMs > MAX_SEARCH_SPAN_DAYS * DAY_MS) {
+      throw new Error(`Search window is limited to ${MAX_SEARCH_SPAN_DAYS} days; narrow from/to.`);
+    }
+    const limit = Math.max(1, Math.min(params.limit ?? 50, 200));
+
+    const scanned = await this.listEventsInRange(fromMs, toMs, params.calendarId);
+    const scannedCount = scanned.length;
+    const matches = scanned.filter((event) => eventMatchesTerms(event, terms));
+    matches.sort((left, right) => String(left.start).localeCompare(String(right.start)));
+    return {
+      from: msToNaive(fromMs),
+      to: msToNaive(toMs),
+      scannedCount,
+      truncated: matches.length > limit,
+      events: matches.slice(0, limit),
+    };
+  }
+
+  // Lists a long range as consecutive 60-day windows and drops duplicates that straddle a boundary.
+  private async listEventsInRange(fromMs: number, toMs: number, calendarId?: string): Promise<CalendarEvent[]> {
+    const seen = new Set<string>();
+    const events: CalendarEvent[] = [];
+    for (const window of splitWindows(fromMs, toMs, SEARCH_WINDOW_DAYS * DAY_MS)) {
+      for (const event of await this.listEvents(msToNaive(window.from), msToNaive(window.to), calendarId)) {
+        const key = `${event.calendar_id ?? ""}:${event.id}:${event.start}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        events.push(event);
+      }
+    }
+    return events;
+  }
+
+  /**
+   * Free windows in the user's own calendars: working hours minus every event that blocks time.
+   * Only the user's own calendars are read. The event list does not return attendees, so an event the user
+   * declined still counts as busy unless it is marked free.
+   */
+  async findFreeTime(params: {
+    from: string;
+    to: string;
+    durationMinutes: number;
+    workStart?: string;
+    workEnd?: string;
+    weekdays?: string[];
+    bufferMinutes?: number;
+    calendarId?: string;
+    limit?: number;
+  }): Promise<{ timezone: string; from: string; to: string; eventsConsidered: number; windows: FreeWindow[] }> {
+    const fromMs = naiveToMs(await this.wallClock(params.from));
+    const toMs = naiveToMs(await this.wallClock(params.to));
+    if (fromMs === undefined || toMs === undefined) {
+      throw new Error("from and to must be ISO 8601 dates or date-times.");
+    }
+    if (toMs <= fromMs) {
+      throw new Error("to must be after from.");
+    }
+    if (toMs - fromMs > MAX_FREE_TIME_SPAN_DAYS * DAY_MS) {
+      throw new Error(`Free-time search is limited to ${MAX_FREE_TIME_SPAN_DAYS} days; narrow from/to.`);
+    }
+    if (!Number.isFinite(params.durationMinutes) || params.durationMinutes < 5 || params.durationMinutes > 24 * 60) {
+      throw new Error("duration_minutes must be between 5 and 1440.");
+    }
+    const workStartMinutes = parseClockTime(params.workStart ?? "09:00");
+    const workEndMinutes = parseClockTime(params.workEnd ?? "17:00");
+    if (workEndMinutes <= workStartMinutes) {
+      throw new Error("work_end must be after work_start.");
+    }
+    const weekdays = parseWeekdays(params.weekdays);
+
+    const { timezone } = await this.getUserProfile();
+    // Pad the range by a day each side so events that start earlier or end later still count.
+    const events = await this.listEventsInRange(fromMs - DAY_MS, toMs + DAY_MS, params.calendarId);
+    const windows = computeFreeWindows({
+      events,
+      timezone,
+      from: msToNaive(fromMs),
+      to: msToNaive(toMs),
+      durationMinutes: params.durationMinutes,
+      workStartMinutes,
+      workEndMinutes,
+      weekdays,
+      bufferMinutes: params.bufferMinutes,
+      limit: Math.max(1, Math.min(params.limit ?? 20, 100)),
+    });
+    return { timezone, from: msToNaive(fromMs), to: msToNaive(toMs), eventsConsidered: events.length, windows };
   }
 
   async createEvent(params: {
@@ -533,6 +660,16 @@ function timeInEventZone(value: string, accountZone: string, eventZone: string):
   }
   if (hasExplicitOffset(value)) return offsetToWallClock(value, eventZone);
   return convertWallClock(formatDateForApi(value), accountZone, eventZone);
+}
+
+const SEARCH_WINDOW_DAYS = 60;
+const MAX_SEARCH_SPAN_DAYS = 730;
+// Listing is done in 60-day windows (SEARCH_WINDOW_DAYS), so a longer free-time span only costs more requests.
+const MAX_FREE_TIME_SPAN_DAYS = 366;
+
+function eventMatchesTerms(event: CalendarEvent, terms: string[]): boolean {
+  const haystack = [event.title, event.description, event.location].filter(Boolean).join("\n").toLowerCase();
+  return terms.every((term) => haystack.includes(term));
 }
 
 function addRecurrenceAndReminders(

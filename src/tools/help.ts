@@ -121,7 +121,7 @@ function serviceSummary(service: string): string {
     case "kdrive":
       return "kDrive search, listing, paginated reads, downloads via resource links, uploads, sharing, versions, trash, comments, recents, and activity.";
     case "calendar":
-      return "Calendar discovery and event CRUD with recurrence and reminder fields.";
+      return "Calendar discovery, event search, free time, and event CRUD with recurrence and reminder fields.";
     case "contacts":
       return "CardDAV address book discovery, fast contact queries, contact reads, and contact CRUD with multiple emails/phones.";
     case "tasks":
@@ -286,6 +286,8 @@ const TOOL_USE_HINTS: Record<string, string> = {
   kdrive_download_file: "Use after kdrive_get_file/search/list when file contents are needed; large files return resource links.",
   calendar_list_events: "Use to inspect a date range before creating, updating, deleting, or briefing meetings.",
   calendar_get_event: "Check the room, attendees and responses before an edit or cancellation. Missing attendees mean guest information is unavailable.",
+  calendar_search_events: "Use to find an event by words in its title, description, or location when the date is not known.",
+  calendar_find_free_time: "Use before proposing times; it only sees the user's own calendars.",
   meeting_brief: "Use for a compact read-only briefing over upcoming events, contacts, and recent mail context.",
   calendar_create_event: "Use when the user asks to create a calendar event; supports attendees, RRULE, and reminders.",
   calendar_update_event: "Omit attendees to keep the guest list. To change it, pass the complete new list after reviewing calendar_get_event. Set notify_attendees=true to request an update email.",
@@ -326,6 +328,8 @@ const NEXT_TOOL_HINTS: Record<string, string[]> = {
   calendar_list_calendars: ["calendar_list_events", "calendar_create_event"],
   calendar_list_events: ["calendar_get_event", "meeting_brief"],
   calendar_get_event: ["calendar_update_event", "calendar_delete_event"],
+  calendar_search_events: ["calendar_get_event", "calendar_update_event", "calendar_delete_event"],
+  calendar_find_free_time: ["calendar_create_event"],
   contacts_query: ["contacts_get", "contacts_update", "contacts_create"],
   contacts_search: ["contacts_get", "contacts_update"],
   contacts_get: ["contacts_update", "contacts_delete"],
